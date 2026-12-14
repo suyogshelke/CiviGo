@@ -1,9 +1,12 @@
+from django.db.models import Count, Q
 from rest_framework import status
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from api.models import User, Department
 from api.serializers import UserSerializer
+
+OPEN_STATUSES = ['SUBMITTED', 'UNDER_REVIEW', 'ASSIGNED', 'IN_PROGRESS']
 
 @api_view(['PUT'])
 @permission_classes([IsAuthenticated])
@@ -36,7 +39,12 @@ def update_password(request):
 def users_list(request):
     if request.user.role != 'ADMIN':
         return Response({'message': 'Access forbidden'}, status=status.HTTP_403_FORBIDDEN)
-    users = User.objects.all().order_by('full_name')
+    users = User.objects.select_related('department').annotate(
+        open_complaint_count=Count(
+            'assigned_complaints',
+            filter=Q(assigned_complaints__status__in=OPEN_STATUSES),
+        )
+    ).order_by('full_name')
     role = request.query_params.get('role')
     if role:
         users = users.filter(role=role)

@@ -20,17 +20,28 @@ class UserSerializer(serializers.ModelSerializer):
     departmentName = serializers.SerializerMethodField()
     departmentId = serializers.IntegerField(source='department_id', read_only=True, allow_null=True)
     createdAt = serializers.DateTimeField(source='date_joined', read_only=True)
+    openComplaintCount = serializers.SerializerMethodField()
 
     class Meta:
         model = User
         fields = [
             'id', 'role', 'full_name', 'fullName', 'email', 'phone',
             'ward', 'address', 'pincode', 'designation',
-            'departmentId', 'departmentName', 'active', 'createdAt'
+            'departmentId', 'departmentName', 'openComplaintCount', 'active', 'createdAt'
         ]
 
     def get_departmentName(self, obj):
         return obj.department.name if obj.department else None
+
+    def get_openComplaintCount(self, obj):
+        annotated = getattr(obj, 'open_complaint_count', None)
+        if annotated is not None:
+            return annotated
+        if obj.role == 'OFFICER':
+            return obj.assigned_complaints.filter(
+                status__in=['SUBMITTED', 'UNDER_REVIEW', 'ASSIGNED', 'IN_PROGRESS']
+            ).count()
+        return 0
 
 class DepartmentSerializer(serializers.ModelSerializer):
     createdAt = serializers.DateTimeField(source='created_at', read_only=True)

@@ -43,6 +43,16 @@ export async function assign(id, officerId, remark) {
   return client.patch(`/complaints/${id}/assign`, { officerId, remark });
 }
 
+export async function autoAssign(id, remark) {
+  if (USE_MOCK) return mockService.autoAssignComplaint(getCurrentUser(), id, remark);
+  return client.post(`/complaints/${id}/auto-assign`, remark ? { remark } : {});
+}
+
+export async function bulkAction({ ids, action, officerId, priority, remark }) {
+  if (USE_MOCK) return mockService.bulkComplaintAction(getCurrentUser(), { ids, action, officerId, priority, remark });
+  return client.post('/complaints/bulk-action', { ids, action, officerId, priority, remark });
+}
+
 export async function community(filters = {}) {
   if (USE_MOCK) return mockService.listCommunityComplaints(getCurrentUser(), filters);
   return client.get('/complaints', { params: { ...filters, community: true } });

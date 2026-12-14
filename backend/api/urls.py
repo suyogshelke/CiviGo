@@ -18,10 +18,12 @@ urlpatterns = [
     
     path('complaints', views.complaints),
     path('complaints/nearby', views.nearby_complaints),
+    path('complaints/bulk-action', views.bulk_complaint_action),
     path('complaints/<int:pk>', views.complaint_detail),
     path('complaints/<int:pk>/status', views.update_complaint_status),
     path('complaints/<int:pk>/priority', views.update_complaint_priority),
     path('complaints/<int:pk>/assign', views.assign_complaint),
+    path('complaints/<int:pk>/auto-assign', views.auto_assign_complaint),
     path('complaints/<int:pk>/feedback', views.submit_feedback),
     path('complaints/<int:pk>/upvote', views.toggle_complaint_upvote),
     path('complaints/<int:pk>/comment', views.add_complaint_comment),
@@ -35,4 +37,5 @@ urlpatterns = [
 
     path('notifications', views.notifications_list),
     path('notifications/read', views.notifications_mark_read),
+    path('system/dispatch-settings', views.dispatch_settings),
 ]

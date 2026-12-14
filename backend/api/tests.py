@@ -680,3 +680,166 @@ class CitizenCommentAndReopenTests(TestCase):
                     for i in notif_res.json()['items']
                 )
             )
+
+
+class AutoDispatchAndBulkActionTests(TestCase):
+    def setUp(self):
+        from rest_framework.test import APIClient
+        from .models import Department, User, Complaint
+
+        self.client = APIClient()
+        self.pwd = Department.objects.create(name='Public Works', code='PWD')
+        self.san = Department.objects.create(name='Sanitation', code='SAN')
+
+        self.admin = User.objects.create_user(
+            email='dispatch_admin@example.com', password='pw', full_name='Dispatch Admin', role='ADMIN'
+        )
+        self.citizen = User.objects.create_user(
+            email='dispatch_citizen@example.com', password='pw', full_name='Dispatch Citizen', role='CITIZEN'
+        )
+        self.off_busy = User.objects.create_user(
+            email='off_busy@example.com', password='pw', full_name='Busy Officer', role='OFFICER', department=self.pwd
+        )
+        self.off_light = User.objects.create_user(
+            email='off_light@example.com', password='pw', full_name='Light Officer', role='OFFICER', department=self.pwd
+        )
+        self.off_inactive = User.objects.create_user(
+            email='off_inactive@example.com', password='pw', full_name='Inactive Officer', role='OFFICER', department=self.pwd, is_active=False
+        )
+        self.off_other_dept = User.objects.create_user(
+            email='off_san@example.com', password='pw', full_name='Sanitation Officer', role='OFFICER', department=self.san
+        )
+
+        # Busy Officer: 2 open tickets; Light Officer: 1 open + 1 closed ticket.
+        for i in range(2):
+            Complaint.objects.create(
+                title=f'Existing Busy {i}', description='desc', category='POTHOLE',
+                status='ASSIGNED', priority='MEDIUM', citizen=self.citizen,
+                department=self.pwd, assigned_officer=self.off_busy,
+            )
+        Complaint.objects.create(
+            title='Existing Light Open', description='desc', category='POTHOLE',
+            status='IN_PROGRESS', priority='MEDIUM', citizen=self.citizen,
+            department=self.pwd, assigned_officer=self.off_light,
+        )
+        Complaint.objects.create(
+            title='Existing Light Closed', description='desc', category='POTHOLE',
+            status='CLOSED', priority='LOW', citizen=self.citizen,
+            department=self.pwd, assigned_officer=self.off_light,
+        )
+
+        self.unassigned_1 = Complaint.objects.create(
+            title='Pothole 1', description='desc', category='POTHOLE',
+            status='SUBMITTED', priority='MEDIUM', citizen=self.citizen, department=self.pwd,
+        )
+        self.unassigned_2 = Complaint.objects.create(
+            title='Pothole 2', description='desc', category='POTHOLE',
+            status='SUBMITTED', priority='LOW', citizen=self.citizen, department=self.pwd,
+        )
+        self.unassigned_3 = Complaint.objects.create(
+            title='Pothole 3', description='desc', category='POTHOLE',
+            status='UNDER_REVIEW', priority='HIGH', citizen=self.citizen, department=self.pwd,
+        )
+        self.closed_ticket = Complaint.objects.create(
+            title='Closed Pothole', description='desc', category='POTHOLE',
+            status='CLOSED', priority='LOW', citizen=self.citizen, department=self.pwd,
+        )
+
+    def test_auto_assign_picks_least_loaded_active_department_officer(self):
+        self.client.force_authenticate(user=self.citizen)
+        res_forbid = self.client.post(f'/api/complaints/{self.unassigned_1.id}/auto-assign', {}, format='json')
+        self.assertEqual(res_forbid.status_code, 403)
+
+        self.client.force_authenticate(user=self.admin)
+        res_closed = self.client.post(f'/api/complaints/{self.closed_ticket.id}/auto-assign', {}, format='json')
+        self.assertEqual(res_closed.status_code, 400)
+
+        res = self.client.post(f'/api/complaints/{self.unassigned_1.id}/auto-assign', {}, format='json')
+        self.assertEqual(res.status_code, 200)
+        data = res.json()
+        self.assertEqual(data['assignedOfficerId'], self.off_light.id)
+        self.assertEqual(data['status'], 'ASSIGNED')
+
+        # Light Officer now has an ASSIGNED notification
+        self.client.force_authenticate(user=self.off_light)
+        notif = self.client.get('/api/notifications').json()
+        self.assertTrue(
+            any(i['complaintId'] == self.unassigned_1.id and i['type'] == 'ASSIGNED' for i in notif['items'])
+        )
+
+    def test_bulk_auto_assign_balances_across_officers_and_skips_closed(self):
+        self.client.force_authenticate(user=self.admin)
+        res = self.client.post(
+            '/api/complaints/bulk-action',
+            {
+                'ids': [self.unassigned_1.id, self.unassigned_2.id, self.unassigned_3.id, self.closed_ticket.id],
+                'action': 'AUTO_ASSIGN',
+            },
+            format='json',
+        )
+        self.assertEqual(res.status_code, 200)
+        body = res.json()
+        self.assertEqual(body['updatedCount'], 3)
+        self.assertEqual(body['skippedCount'], 1)
+        self.assertEqual(body['skippedIds'], [self.closed_ticket.id])
+
+        # Initial loads were busy=2, light=1.
+        # Assigning 3 tickets should balance to busy=3 and light=3 (light gets 2, busy gets 1).
+        for t in (self.unassigned_1, self.unassigned_2, self.unassigned_3):
+            t.refresh_from_db()
+        assigned_ids = [self.unassigned_1.assigned_officer_id, self.unassigned_2.assigned_officer_id, self.unassigned_3.assigned_officer_id]
+        self.assertEqual(assigned_ids.count(self.off_light.id), 2)
+        self.assertEqual(assigned_ids.count(self.off_busy.id), 1)
+
+    def test_bulk_assign_and_bulk_priority(self):
+        self.client.force_authenticate(user=self.admin)
+        res_pri = self.client.post(
+            '/api/complaints/bulk-action',
+            {'ids': [self.unassigned_1.id, self.unassigned_2.id], 'action': 'PRIORITY', 'priority': 'CRITICAL'},
+            format='json',
+        )
+        self.assertEqual(res_pri.status_code, 200)
+        self.assertEqual(res_pri.json()['updatedCount'], 2)
+        self.unassigned_1.refresh_from_db()
+        self.assertEqual(self.unassigned_1.priority, 'CRITICAL')
+
+        res_assign = self.client.post(
+            '/api/complaints/bulk-action',
+            {'ids': [self.unassigned_1.id, self.unassigned_2.id], 'action': 'ASSIGN', 'officerId': self.off_busy.id},
+            format='json',
+        )
+        self.assertEqual(res_assign.status_code, 200)
+        for t in (self.unassigned_1, self.unassigned_2):
+            t.refresh_from_db()
+            self.assertEqual(t.assigned_officer_id, self.off_busy.id)
+            self.assertEqual(t.status, 'ASSIGNED')
+
+    def test_auto_dispatch_toggle_routes_new_complaints_when_enabled(self):
+        self.client.force_authenticate(user=self.admin)
+        res_get = self.client.get('/api/system/dispatch-settings')
+        self.assertEqual(res_get.status_code, 200)
+        self.assertFalse(res_get.json()['autoDispatchEnabled'])
+
+        res_patch = self.client.patch('/api/system/dispatch-settings', {'autoDispatchEnabled': True}, format='json')
+        self.assertEqual(res_patch.status_code, 200)
+        self.assertTrue(res_patch.json()['autoDispatchEnabled'])
+
+        # Citizen files a PWD pothole -> auto-assigned to Light Officer (1 open vs Busy Officer's 2 open)
+        self.client.force_authenticate(user=self.citizen)
+        res_create = self.client.post(
+            '/api/complaints',
+            {'title': 'Auto routed pothole', 'description': 'Deep crater', 'category': 'POTHOLE', 'priority': 'HIGH', 'ward': 'Ward 2'},
+            format='json',
+        )
+        self.assertEqual(res_create.status_code, 201)
+        created = res_create.json()
+        self.assertEqual(created['status'], 'ASSIGNED')
+        self.assertEqual(created['assignedOfficerId'], self.off_light.id)
+        self.assertTrue(any(u['toStatus'] == 'ASSIGNED' and u['byRole'] == 'SYSTEM' for u in created['timeline']))
+
+        # Admin officer list reflects updated openComplaintCount (busy=2, light=2)
+        self.client.force_authenticate(user=self.admin)
+        officers_res = self.client.get('/api/users', {'role': 'OFFICER'})
+        counts = {o['id']: o['openComplaintCount'] for o in officers_res.json()}
+        self.assertEqual(counts[self.off_busy.id], 2)
+        self.assertEqual(counts[self.off_light.id], 2)

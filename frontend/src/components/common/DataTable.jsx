@@ -16,6 +16,7 @@ export default function DataTable({
   columns, rows, loading = false, searchable = true, searchPlaceholder = 'Search…',
   pageSize = DEFAULT_PAGE_SIZE, onRowClick, emptyTitle = 'Nothing here yet',
   emptyMessage = 'There are no records to display.', toolbar,
+  selectable = false, selectedIds = [], onSelectionChange,
 }) {
   const [query, setQuery] = useState('');
   const [page, setPage] = useState(1);
@@ -54,6 +55,33 @@ export default function DataTable({
   const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
   const current = Math.min(page, pageCount);
   const pageRows = filtered.slice((current - 1) * pageSize, current * pageSize);
+  const colSpan = columns.length + (selectable ? 1 : 0);
+
+  const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+  const pageIds = pageRows.map((r) => r.id).filter((id) => id != null);
+  const allPageSelected = selectable && pageIds.length > 0 && pageIds.every((id) => selectedSet.has(id));
+  const somePageSelected = selectable && pageIds.some((id) => selectedSet.has(id));
+
+  const toggleAllOnPage = () => {
+    if (!onSelectionChange) return;
+    if (allPageSelected) {
+      const pageSet = new Set(pageIds);
+      onSelectionChange(selectedIds.filter((id) => !pageSet.has(id)));
+    } else {
+      const merged = new Set(selectedIds);
+      pageIds.forEach((id) => merged.add(id));
+      onSelectionChange(Array.from(merged));
+    }
+  };
+
+  const toggleRow = (rowId) => {
+    if (!onSelectionChange || rowId == null) return;
+    if (selectedSet.has(rowId)) {
+      onSelectionChange(selectedIds.filter((id) => id !== rowId));
+    } else {
+      onSelectionChange([...selectedIds, rowId]);
+    }
+  };
 
   const toggleSort = (col) => {
     if (!col.sortable) return;
@@ -84,6 +112,20 @@ export default function DataTable({
           <table className="table table-hover align-middle mb-0">
             <thead>
               <tr>
+                {selectable && (
+                  <th style={{ width: 42 }} onClick={(e) => e.stopPropagation()}>
+                    <input
+                      type="checkbox"
+                      className="form-check-input cursor-pointer"
+                      checked={allPageSelected}
+                      ref={(el) => {
+                        if (el) el.indeterminate = somePageSelected && !allPageSelected;
+                      }}
+                      onChange={toggleAllOnPage}
+                      aria-label="Select all complaints on page"
+                    />
+                  </th>
+                )}
                 {columns.map((col) => (
                   <th
                     key={col.key}
@@ -100,16 +142,27 @@ export default function DataTable({
             </thead>
             <tbody>
               {loading ? (
-                <tr><td colSpan={columns.length}><Loader label="Loading records…" /></td></tr>
+                <tr><td colSpan={colSpan}><Loader label="Loading records…" /></td></tr>
               ) : pageRows.length === 0 ? (
-                <tr><td colSpan={columns.length}><EmptyState icon="bi-search" title={emptyTitle} message={emptyMessage} /></td></tr>
+                <tr><td colSpan={colSpan}><EmptyState icon="bi-search" title={emptyTitle} message={emptyMessage} /></td></tr>
               ) : (
                 pageRows.map((row, idx) => (
                   <tr
                     key={row.id ?? idx}
-                    className={onRowClick ? 'cursor-pointer' : ''}
+                    className={`${onRowClick ? 'cursor-pointer' : ''} ${selectable && selectedSet.has(row.id) ? 'table-active' : ''}`}
                     onClick={onRowClick ? () => onRowClick(row) : undefined}
                   >
+                    {selectable && (
+                      <td onClick={(e) => e.stopPropagation()}>
+                        <input
+                          type="checkbox"
+                          className="form-check-input cursor-pointer"
+                          checked={selectedSet.has(row.id)}
+                          onChange={() => toggleRow(row.id)}
+                          aria-label={`Select row ${row.id}`}
+                        />
+                      </td>
+                    )}
                     {columns.map((col) => (
                       <td key={col.key} className={col.className || ''}>
                         {col.render ? col.render(row) : row[col.key]}

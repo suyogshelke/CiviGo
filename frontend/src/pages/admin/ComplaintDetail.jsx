@@ -13,7 +13,7 @@ import StatusStepper from '../../components/complaints/StatusStepper';
 import ComplaintTimeline from '../../components/complaints/ComplaintTimeline';
 import AttachmentGallery from '../../components/complaints/AttachmentGallery';
 import { formatTicket, formatDateTime } from '../../utils/formatters';
-import { CATEGORIES, PRIORITY, PRIORITY_META, STATUS, STATUS_META, nextStatuses } from '../../utils/constants';
+import { CATEGORIES, OPEN_STATUSES, PRIORITY, PRIORITY_META, STATUS, STATUS_META, nextStatuses } from '../../utils/constants';
 
 /** Admin's full-control view: assign officers, change priority, drive status. */
 export default function ComplaintDetail() {
@@ -22,7 +22,7 @@ export default function ComplaintDetail() {
   const navigate = useNavigate();
   const toast = useToast();
   const { data: complaint, loading, error, refetch } = useApi(() => api.complaints.get(id), [id]);
-  const { data: officers } = useApi(() => api.users.list('OFFICER'), []);
+  const { data: officers, refetch: refetchOfficers } = useApi(() => api.users.list('OFFICER'), []);
 
   const [remark, setRemark] = useState('');
   const [officerId, setOfficerId] = useState('');
@@ -33,9 +33,12 @@ export default function ComplaintDetail() {
     return <EmptyState icon="bi-exclamation-triangle" title="Complaint not found" message="This complaint is unavailable." />;
   }
 
-  // Officers filtered to the complaint's department for sensible assignment.
-  const deptOfficers = (officers || []).filter((o) => o.departmentId === complaint.departmentId);
+  // Active officers filtered to the complaint's department for sensible assignment.
+  const deptOfficers = (officers || [])
+    .filter((o) => o.departmentId === complaint.departmentId && o.active !== false)
+    .sort((a, b) => (a.openComplaintCount ?? 0) - (b.openComplaintCount ?? 0));
   const statusOptions = nextStatuses(complaint.status);
+  const canAutoAssign = OPEN_STATUSES.includes(complaint.status);
 
   const assign = async () => {
     if (!officerId) { toast.warning('Select an officer to assign.'); return; }
@@ -46,8 +49,25 @@ export default function ComplaintDetail() {
       setOfficerId('');
       setRemark('');
       refetch();
+      refetchOfficers();
     } catch (err) {
       toast.error(err.message || 'Assignment failed.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const autoAssignLeastLoaded = async () => {
+    setBusy(true);
+    try {
+      const updated = await api.complaints.autoAssign(complaint.id, remark.trim());
+      toast.success(`Auto-assigned to ${updated.assignedOfficerName} (least-loaded).`);
+      setOfficerId('');
+      setRemark('');
+      refetch();
+      refetchOfficers();
+    } catch (err) {
+      toast.error(err.message || 'Auto-assignment failed.');
     } finally {
       setBusy(false);
     }
@@ -135,11 +155,31 @@ export default function ComplaintDetail() {
                     <option value="">
                       {deptOfficers.length ? 'Select officer…' : 'No officers in this department'}
                     </option>
-                    {deptOfficers.map((o) => <option key={o.id} value={o.id}>{o.fullName} — {o.designation}</option>)}
+                    {deptOfficers.map((o) => (
+                      <option key={o.id} value={o.id}>
+                        {o.fullName} ({o.openComplaintCount ?? 0} open) — {o.designation || 'Officer'}
+                      </option>
+                    ))}
                   </select>
                   <button className="btn btn-primary" onClick={assign} disabled={busy || !officerId}>Assign</button>
                 </div>
-                {complaint.assignedOfficerName && <small className="form-text">Currently: <strong>{complaint.assignedOfficerName}</strong></small>}
+                <div className="d-flex justify-content-between align-items-center flex-wrap gap-2 mt-2">
+                  <small className="form-text m-0">
+                    {complaint.assignedOfficerName ? <>Currently: <strong>{complaint.assignedOfficerName}</strong></> : 'Currently unassigned'}
+                  </small>
+                  {canAutoAssign && (
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-outline-info d-inline-flex align-items-center gap-1"
+                      onClick={autoAssignLeastLoaded}
+                      disabled={busy || deptOfficers.length === 0}
+                      title="Route to active department officer with fewest open complaints"
+                    >
+                      <i className="bi bi-lightning-charge-fill" />
+                      <span>Auto-Assign Least-Loaded Officer</span>
+                    </button>
+                  )}
+                </div>
               </div>
 
               <div className="col-md-6">

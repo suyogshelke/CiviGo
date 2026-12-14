@@ -1,3 +1,4 @@
+import client from './client';
 import { USE_MOCK } from './flags';
 import { mockService } from './mock/service';
 
@@ -9,4 +10,14 @@ import { mockService } from './mock/service';
 export async function reset() {
   if (USE_MOCK) return mockService.resetDb();
   throw new Error('Demo data can only be reset while the mock backend is enabled.');
+}
+
+export async function getDispatchSettings() {
+  if (USE_MOCK) return mockService.getDispatchSettings();
+  return client.get('/system/dispatch-settings');
+}
+
+export async function setDispatchSettings({ autoDispatchEnabled }) {
+  if (USE_MOCK) return mockService.setDispatchSettings({ autoDispatchEnabled });
+  return client.patch('/system/dispatch-settings', { autoDispatchEnabled: Boolean(autoDispatchEnabled) });
 }

@@ -10,12 +10,13 @@ from rest_framework.parsers import MultiPartParser, FormParser, JSONParser
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 
-from api.models import Complaint, Attachment, ComplaintUpdate, ComplaintUpvote, Feedback, User, Department
+from api.models import Complaint, Attachment, ComplaintUpdate, ComplaintUpvote, Feedback, User, Department, SystemSetting
 from api.serializers import ComplaintSerializer, FeedbackSerializer
 from api.db_utils import reset_db_sequences
 from api.storage import save_complaint_attachment
 
 OPEN_STATUSES = ['SUBMITTED', 'UNDER_REVIEW', 'ASSIGNED', 'IN_PROGRESS']
+AUTO_DISPATCH_SETTING_KEY = 'auto_dispatch_enabled'
 UPVOTE_HIGH_THRESHOLD = 5
 UPVOTE_CRITICAL_THRESHOLD = 15
 PRIORITY_RANK = {'LOW': 1, 'MEDIUM': 2, 'HIGH': 3, 'CRITICAL': 4}
@@ -32,6 +33,92 @@ CATEGORY_DEPT_CODE = {
     'STRAY_ANIMALS': 'SAN',
     'NOISE': 'SAN',
 }
+
+
+def is_auto_dispatch_enabled():
+    setting = SystemSetting.objects.filter(key=AUTO_DISPATCH_SETTING_KEY).first()
+    return bool(setting and setting.value.lower() == 'true')
+
+
+def set_auto_dispatch_enabled(enabled):
+    setting, _ = SystemSetting.objects.update_or_create(
+        key=AUTO_DISPATCH_SETTING_KEY,
+        defaults={'value': 'true' if enabled else 'false'},
+    )
+    return setting.value == 'true'
+
+
+def _resolve_department(complaint):
+    if complaint.department_id:
+        return complaint.department
+    dept_code = CATEGORY_DEPT_CODE.get(complaint.category)
+    return Department.objects.filter(code=dept_code).first() if dept_code else None
+
+
+def _build_officer_load_map():
+    """Return {officer_id: [officer_obj, open_complaint_count]} for all active officers."""
+    officers = (
+        User.objects.filter(role='OFFICER', is_active=True)
+        .select_related('department')
+        .annotate(
+            open_count=Count(
+                'assigned_complaints',
+                filter=Q(assigned_complaints__status__in=OPEN_STATUSES),
+            )
+        )
+        .order_by('id')
+    )
+    return {off.id: [off, off.open_count] for off in officers}
+
+
+def _pick_least_loaded_officer(complaint, load_map=None):
+    """Select the active officer in the complaint's department with the fewest open tickets."""
+    if load_map is None:
+        load_map = _build_officer_load_map()
+    dept = _resolve_department(complaint)
+    candidates = [
+        (cnt, off.id, off)
+        for off, cnt in load_map.values()
+        if dept is None or off.department_id == dept.id
+    ]
+    if not candidates:
+        return None, 0, dept
+    candidates.sort(key=lambda item: (item[0], item[1]))
+    min_count, _, chosen = candidates[0]
+
+    prev_id = complaint.assigned_officer_id
+    if prev_id != chosen.id:
+        if prev_id and prev_id in load_map:
+            load_map[prev_id][1] = max(0, load_map[prev_id][1] - 1)
+        load_map[chosen.id][1] = min_count + 1
+    return chosen, min_count, dept
+
+
+def _apply_officer_assignment(complaint, officer, actor=None, remark=None, system_auto=False):
+    """Assign an officer to a complaint, advance status if pre-assigned, and log timeline update."""
+    complaint.assigned_officer = officer
+    if officer.department and not complaint.department_id:
+        complaint.department = officer.department
+    elif officer.department and not system_auto:
+        complaint.department = officer.department
+
+    from_status = complaint.status
+    if complaint.status in ['SUBMITTED', 'UNDER_REVIEW']:
+        complaint.status = 'ASSIGNED'
+    complaint.save()
+
+    by_name = 'System Auto-Dispatch' if system_auto else (actor.full_name if actor else 'Administrator')
+    by_role = 'SYSTEM' if system_auto else (actor.role if actor else 'ADMIN')
+    ComplaintUpdate.objects.create(
+        complaint=complaint,
+        from_status=from_status,
+        to_status=complaint.status,
+        remark=remark or f'Complaint assigned to {officer.full_name}.',
+        by_user_id=actor.id if actor else None,
+        by_name=by_name,
+        by_role=by_role,
+    )
+    return complaint
 
 def _attach_upvote_meta(items, user):
     """Populate _user_upvoted_ids on a list/queryset of complaints to avoid N+1 queries."""
@@ -190,6 +277,17 @@ def complaints(request):
                 size=getattr(f, 'size', 0),
                 url=file_url
             )
+
+        if is_auto_dispatch_enabled():
+            officer, load_count, _ = _pick_least_loaded_officer(c)
+            if officer:
+                _apply_officer_assignment(
+                    c,
+                    officer,
+                    actor=request.user,
+                    remark=f'Auto-dispatched to least-loaded officer {officer.full_name} ({load_count} open tickets).',
+                    system_auto=True,
+                )
 
         return Response(ComplaintSerializer(c, context={'request': request}).data, status=status.HTTP_201_CREATED)
 
@@ -358,26 +456,160 @@ def assign_complaint(request, pk):
     except User.DoesNotExist:
         return Response({'message': 'Selected officer does not exist'}, status=status.HTTP_400_BAD_REQUEST)
 
-    c.assigned_officer = officer
-    if officer.department:
-        c.department = officer.department
-    from_status = c.status
-    if c.status in ['SUBMITTED', 'UNDER_REVIEW']:
-        c.status = 'ASSIGNED'
-    c.save()
-
-    remark = request.data.get('remark') or f'Complaint assigned to {officer.full_name}.'
-    ComplaintUpdate.objects.create(
-        complaint=c,
-        from_status=from_status,
-        to_status=c.status,
-        remark=remark,
-        by_user_id=request.user.id,
-        by_name=request.user.full_name,
-        by_role=request.user.role
+    _apply_officer_assignment(
+        c,
+        officer,
+        actor=request.user,
+        remark=request.data.get('remark') or f'Complaint assigned to {officer.full_name}.',
+        system_auto=False,
     )
 
     return Response(ComplaintSerializer(c, context={'request': request}).data)
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+def auto_assign_complaint(request, pk):
+    """Assign a ticket to the active officer in its department with the fewest open complaints."""
+    if request.user.role != 'ADMIN':
+        return Response({'message': 'Access forbidden'}, status=status.HTTP_403_FORBIDDEN)
+    try:
+        c = Complaint.objects.select_related('department').get(pk=pk)
+    except Complaint.DoesNotExist:
+        return Response({'message': 'Complaint not found'}, status=status.HTTP_404_NOT_FOUND)
+
+    if c.status not in OPEN_STATUSES:
+        return Response({'message': 'Only open complaints can be auto-assigned'}, status=status.HTTP_400_BAD_REQUEST)
+
+    officer, load_count, dept = _pick_least_loaded_officer(c)
+    if not officer:
+        dept_label = dept.name if dept else 'any department'
+        return Response(
+            {'message': f'No active officers available in {dept_label}.'},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    custom_remark = (request.data.get('remark') or '').strip()
+    remark = custom_remark or f'Auto-assigned to least-loaded officer {officer.full_name} ({load_count} open tickets).'
+    _apply_officer_assignment(c, officer, actor=request.user, remark=remark, system_auto=False)
+    return Response(ComplaintSerializer(c, context={'request': request}).data)
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+def bulk_complaint_action(request):
+    """Execute bulk assignment, load-balanced auto-assign, or priority changes on selected complaints."""
+    if request.user.role != 'ADMIN':
+        return Response({'message': 'Access forbidden'}, status=status.HTTP_403_FORBIDDEN)
+
+    raw_ids = request.data.get('ids') or []
+    action = str(request.data.get('action') or '').upper()
+    if not isinstance(raw_ids, list) or not raw_ids:
+        return Response({'message': 'Select at least one complaint'}, status=status.HTTP_400_BAD_REQUEST)
+    if action not in {'AUTO_ASSIGN', 'ASSIGN', 'PRIORITY'}:
+        return Response({'message': 'Unsupported bulk action'}, status=status.HTTP_400_BAD_REQUEST)
+
+    try:
+        ids = [int(x) for x in raw_ids]
+    except (TypeError, ValueError):
+        return Response({'message': 'Invalid complaint IDs'}, status=status.HTTP_400_BAD_REQUEST)
+
+    officer = None
+    if action == 'ASSIGN':
+        officer_id = request.data.get('officerId')
+        try:
+            officer = User.objects.get(pk=officer_id, role='OFFICER', is_active=True)
+        except User.DoesNotExist:
+            return Response({'message': 'Selected officer does not exist or is inactive'}, status=status.HTTP_400_BAD_REQUEST)
+
+    priority = None
+    if action == 'PRIORITY':
+        priority = str(request.data.get('priority') or '').upper()
+        if priority not in PRIORITY_RANK:
+            return Response({'message': 'Valid priority is required'}, status=status.HTTP_400_BAD_REQUEST)
+
+    remark = str(request.data.get('remark') or '').strip()
+    complaints_map = {
+        c.id: c
+        for c in Complaint.objects.select_related('department').filter(id__in=ids)
+    }
+
+    load_map = _build_officer_load_map() if action == 'AUTO_ASSIGN' else None
+    updated = []
+    skipped_ids = []
+
+    for cid in ids:
+        c = complaints_map.get(cid)
+        if not c:
+            skipped_ids.append(cid)
+            continue
+
+        if action == 'PRIORITY':
+            if c.priority != priority:
+                old_priority = c.priority
+                c.priority = priority
+                c.save()
+                ComplaintUpdate.objects.create(
+                    complaint=c,
+                    from_status=c.status,
+                    to_status=c.status,
+                    remark=remark or f'Priority changed from {old_priority} to {priority} via bulk action.',
+                    by_user_id=request.user.id,
+                    by_name=request.user.full_name,
+                    by_role=request.user.role,
+                )
+            updated.append(c)
+            continue
+
+        if c.status not in OPEN_STATUSES:
+            skipped_ids.append(cid)
+            continue
+
+        if action == 'ASSIGN':
+            _apply_officer_assignment(
+                c,
+                officer,
+                actor=request.user,
+                remark=remark or f'Bulk-assigned to {officer.full_name}.',
+                system_auto=False,
+            )
+            updated.append(c)
+        else:  # AUTO_ASSIGN
+            chosen, load_count, _ = _pick_least_loaded_officer(c, load_map=load_map)
+            if not chosen:
+                skipped_ids.append(cid)
+                continue
+            _apply_officer_assignment(
+                c,
+                chosen,
+                actor=request.user,
+                remark=remark or f'Bulk auto-assigned to least-loaded officer {chosen.full_name} ({load_count} open tickets).',
+                system_auto=False,
+            )
+            updated.append(c)
+
+    serialized = ComplaintSerializer(updated, many=True, context={'request': request}).data
+    return Response({
+        'updatedCount': len(updated),
+        'skippedCount': len(skipped_ids),
+        'updatedIds': [c.id for c in updated],
+        'skippedIds': skipped_ids,
+        'complaints': serialized,
+    })
+
+
+@api_view(['GET', 'PATCH'])
+@permission_classes([IsAuthenticated])
+def dispatch_settings(request):
+    """Read or toggle automatic load-balanced dispatch for incoming complaints."""
+    if request.user.role != 'ADMIN':
+        return Response({'message': 'Access forbidden'}, status=status.HTTP_403_FORBIDDEN)
+
+    if request.method == 'PATCH':
+        enabled = bool(request.data.get('autoDispatchEnabled'))
+        set_auto_dispatch_enabled(enabled)
+
+    return Response({'autoDispatchEnabled': is_auto_dispatch_enabled()})
 
 
 @api_view(['POST'])

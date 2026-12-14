@@ -208,6 +208,20 @@ async function createComplaint(citizen, form) {
     byRole: ROLES.CITIZEN,
     createdAt: now,
   });
+  if (db.settings?.autoDispatchEnabled) {
+    const loadMap = buildMockOfficerLoadMap(db);
+    const picked = pickLeastLoadedOfficer(db, complaint, loadMap);
+    if (picked) {
+      applyMockOfficerAssignment(
+        db,
+        complaint,
+        picked.officer,
+        citizen,
+        `Auto-dispatched to least-loaded officer ${picked.officer.fullName} (${picked.load} open tickets).`,
+        true,
+      );
+    }
+  }
   persist();
   return withNames(complaint);
 }
@@ -287,6 +301,188 @@ async function setPriority(actor, id, priority) {
   });
   persist();
   return withNames(complaint);
+}
+
+function buildMockOfficerLoadMap(db) {
+  const officers = db.users.filter((u) => u.role === ROLES.OFFICER && u.active !== false);
+  const map = new Map();
+  officers.forEach((off) => {
+    const openCount = db.complaints.filter((c) => c.assignedOfficerId === off.id && isOpenStatus(c.status)).length;
+    map.set(off.id, { officer: off, load: openCount });
+  });
+  return map;
+}
+
+function pickLeastLoadedOfficer(db, complaint, loadMap = buildMockOfficerLoadMap(db)) {
+  const candidates = [];
+  loadMap.forEach((entry) => {
+    if (!complaint.departmentId || entry.officer.departmentId === complaint.departmentId) {
+      candidates.push(entry);
+    }
+  });
+  if (candidates.length === 0) return null;
+  candidates.sort((a, b) => (a.load - b.load) || (a.officer.id - b.officer.id));
+  const chosen = candidates[0];
+  const load = chosen.load;
+  const prevId = complaint.assignedOfficerId;
+  if (prevId !== chosen.officer.id) {
+    if (prevId && loadMap.has(prevId)) {
+      loadMap.get(prevId).load = Math.max(0, loadMap.get(prevId).load - 1);
+    }
+    chosen.load += 1;
+  }
+  return { officer: chosen.officer, load };
+}
+
+function applyMockOfficerAssignment(db, complaint, officer, actor, remark, systemAuto = false) {
+  const fromStatus = complaint.status;
+  const now = new Date().toISOString();
+  complaint.assignedOfficerId = officer.id;
+  complaint.assignedOfficerName = officer.fullName;
+  if (officer.departmentId && (!complaint.departmentId || !systemAuto)) {
+    complaint.departmentId = officer.departmentId;
+  }
+  if ([STATUS.SUBMITTED, STATUS.UNDER_REVIEW].includes(complaint.status)) {
+    complaint.status = STATUS.ASSIGNED;
+  }
+  complaint.updatedAt = now;
+  db.complaintUpdates.push({
+    id: nextId('complaintUpdates'),
+    complaintId: complaint.id,
+    fromStatus,
+    toStatus: complaint.status,
+    remark: remark || `Complaint assigned to ${officer.fullName}.`,
+    byUserId: actor?.id ?? null,
+    byName: systemAuto ? 'System Auto-Dispatch' : (actor?.fullName || 'Administrator'),
+    byRole: systemAuto ? 'SYSTEM' : (actor?.role || ROLES.ADMIN),
+    createdAt: now,
+  });
+  return complaint;
+}
+
+async function autoAssignComplaint(actor, id, customRemark = '') {
+  await delay();
+  if (!actor || actor.role !== ROLES.ADMIN) throw new MockApiError(403, 'Access forbidden');
+  const db = getDb();
+  const complaint = db.complaints.find((c) => c.id === Number(id));
+  if (!complaint) throw new MockApiError(404, 'Complaint not found');
+  if (!isOpenStatus(complaint.status)) throw new MockApiError(400, 'Only open complaints can be auto-assigned');
+  const picked = pickLeastLoadedOfficer(db, complaint);
+  if (!picked) {
+    const dept = db.departments.find((d) => d.id === complaint.departmentId);
+    throw new MockApiError(400, `No active officers available in ${dept?.name || 'any department'}.`);
+  }
+  const remark = (customRemark || '').trim()
+    || `Auto-assigned to least-loaded officer ${picked.officer.fullName} (${picked.load} open tickets).`;
+  applyMockOfficerAssignment(db, complaint, picked.officer, actor, remark, false);
+  persist();
+  return withNames(complaint, actor.id);
+}
+
+async function bulkComplaintAction(actor, { ids = [], action, officerId, priority, remark = '' }) {
+  await delay();
+  if (!actor || actor.role !== ROLES.ADMIN) throw new MockApiError(403, 'Access forbidden');
+  if (!Array.isArray(ids) || ids.length === 0) throw new MockApiError(400, 'Select at least one complaint');
+  const db = getDb();
+  const act = String(action || '').toUpperCase();
+  if (!['AUTO_ASSIGN', 'ASSIGN', 'PRIORITY'].includes(act)) {
+    throw new MockApiError(400, 'Unsupported bulk action');
+  }
+
+  let fixedOfficer = null;
+  if (act === 'ASSIGN') {
+    fixedOfficer = db.users.find((u) => u.id === Number(officerId) && u.role === ROLES.OFFICER && u.active !== false);
+    if (!fixedOfficer) throw new MockApiError(400, 'Selected officer does not exist or is inactive');
+  }
+  if (act === 'PRIORITY' && !Object.values(PRIORITY).includes(priority)) {
+    throw new MockApiError(400, 'Valid priority is required');
+  }
+
+  const loadMap = act === 'AUTO_ASSIGN' ? buildMockOfficerLoadMap(db) : null;
+  const updated = [];
+  const skippedIds = [];
+  const trimmedRemark = (remark || '').trim();
+
+  for (const rawId of ids) {
+    const cid = Number(rawId);
+    const complaint = db.complaints.find((c) => c.id === cid);
+    if (!complaint) {
+      skippedIds.push(cid);
+      continue;
+    }
+    if (act === 'PRIORITY') {
+      if (complaint.priority !== priority) {
+        const old = complaint.priority;
+        complaint.priority = priority;
+        complaint.updatedAt = new Date().toISOString();
+        db.complaintUpdates.push({
+          id: nextId('complaintUpdates'),
+          complaintId: complaint.id,
+          fromStatus: complaint.status,
+          toStatus: complaint.status,
+          remark: trimmedRemark || `Priority changed from ${old} to ${priority} via bulk action.`,
+          byUserId: actor.id,
+          byName: actor.fullName,
+          byRole: actor.role,
+          createdAt: complaint.updatedAt,
+        });
+      }
+      updated.push(complaint);
+      continue;
+    }
+    if (!isOpenStatus(complaint.status)) {
+      skippedIds.push(cid);
+      continue;
+    }
+    if (act === 'ASSIGN') {
+      applyMockOfficerAssignment(
+        db,
+        complaint,
+        fixedOfficer,
+        actor,
+        trimmedRemark || `Bulk-assigned to ${fixedOfficer.fullName}.`,
+        false,
+      );
+      updated.push(complaint);
+    } else {
+      const picked = pickLeastLoadedOfficer(db, complaint, loadMap);
+      if (!picked) {
+        skippedIds.push(cid);
+        continue;
+      }
+      applyMockOfficerAssignment(
+        db,
+        complaint,
+        picked.officer,
+        actor,
+        trimmedRemark || `Bulk auto-assigned to least-loaded officer ${picked.officer.fullName} (${picked.load} open tickets).`,
+        false,
+      );
+      updated.push(complaint);
+    }
+  }
+  persist();
+  return {
+    updatedCount: updated.length,
+    skippedCount: skippedIds.length,
+    updatedIds: updated.map((c) => c.id),
+    skippedIds,
+    complaints: updated.map((c) => withNames(c, actor.id)),
+  };
+}
+
+async function getDispatchSettings() {
+  await delay(60);
+  const db = getDb();
+  return { autoDispatchEnabled: Boolean(db.settings?.autoDispatchEnabled) };
+}
+
+async function setDispatchSettings({ autoDispatchEnabled }) {
+  await delay(80);
+  const db = getDb();
+  db.settings = { ...(db.settings || {}), autoDispatchEnabled: Boolean(autoDispatchEnabled) };
+  persist();
+  return { autoDispatchEnabled: Boolean(db.settings.autoDispatchEnabled) };
 }
 
 async function appendCitizenEvidence(complaint, actorId, { toStatus, remark, files }) {
@@ -453,6 +649,7 @@ async function listUsers(role) {
       const dept = db.departments.find((d) => d.id === u.departmentId);
       clean.departmentName = dept ? dept.name : '—';
       clean.assignedCount = db.complaints.filter((c) => c.assignedOfficerId === u.id).length;
+      clean.openComplaintCount = db.complaints.filter((c) => c.assignedOfficerId === u.id && isOpenStatus(c.status)).length;
     }
     if (u.role === ROLES.CITIZEN) {
       clean.complaintCount = db.complaints.filter((c) => c.citizenId === u.id).length;
@@ -851,6 +1048,8 @@ export const mockService = {
   login, register, me, updateProfile, changePassword,
   listComplaints, listCommunityComplaints, nearbyComplaints, toggleUpvote,
   getComplaint, createComplaint, transitionComplaint, setPriority,
+  autoAssignComplaint, bulkComplaintAction,
+  getDispatchSettings, setDispatchSettings,
   addComment, reopenComplaint,
   submitFeedback,
   listDepartments, saveDepartment,
