@@ -13,6 +13,7 @@ from rest_framework.response import Response
 from api.models import Complaint, Attachment, ComplaintUpdate, ComplaintUpvote, Feedback, User, Department, SystemSetting
 from api.serializers import ComplaintSerializer, FeedbackSerializer
 from api.db_utils import reset_db_sequences
+from api.emails import send_resolution_email
 from api.storage import save_complaint_attachment
 
 OPEN_STATUSES = ['SUBMITTED', 'UNDER_REVIEW', 'ASSIGNED', 'IN_PROGRESS']
@@ -398,6 +399,8 @@ def update_complaint_status(request, pk):
             by_name=request.user.full_name,
             by_role=request.user.role
         )
+        if to_status == 'RESOLVED':
+            send_resolution_email(c, resolution_note=remark)
     elif raw_remark and str(raw_remark).strip():
         c.save(update_fields=['updated_at'])
         ComplaintUpdate.objects.create(

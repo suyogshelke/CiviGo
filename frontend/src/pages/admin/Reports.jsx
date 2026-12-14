@@ -1,10 +1,13 @@
+import { useState } from 'react';
 import { api } from '../../api';
+import { useAuth } from '../../auth/AuthContext';
 import useApi from '../../hooks/useApi';
 import useDocumentTitle from '../../hooks/useDocumentTitle';
 import { useToast } from '../../context/ToastContext';
 import PageHeader from '../../components/common/PageHeader';
 import StatCard from '../../components/common/StatCard';
 import Loader from '../../components/common/Loader';
+import AuditDossierModal from '../../components/admin/AuditDossierModal';
 import { toCsv, downloadCsv } from '../../utils/csv';
 import { formatTicket, formatDate, formatNumber } from '../../utils/formatters';
 import { CATEGORIES, PRIORITY_META, STATUS_META } from '../../utils/constants';
@@ -13,7 +16,9 @@ const today = () => new Date().toISOString().slice(0, 10);
 
 export default function Reports() {
   useDocumentTitle('Reports');
+  const { user } = useAuth();
   const toast = useToast();
+  const [dossierOpen, setDossierOpen] = useState(false);
   const { data: analytics, loading: la } = useApi(() => api.analytics.overview(), []);
   const { data: complaints, loading: lc } = useApi(() => api.complaints.list({}), []);
   const { data: officers, loading: lo } = useApi(() => api.users.list('OFFICER'), []);
@@ -91,13 +96,43 @@ export default function Reports() {
 
   return (
     <>
-      <PageHeader eyebrow="Reporting" title="Reports &amp; exports" subtitle="Download CSV extracts for record-keeping, audits and municipal review meetings." />
+      <PageHeader
+        eyebrow="Reporting"
+        title="Reports &amp; exports"
+        subtitle="Download CSV extracts or generate a branded PDF Audit Dossier for municipal review meetings."
+        actions={
+          <button
+            type="button"
+            className="btn btn-primary fw-bold d-inline-flex align-items-center gap-2 shadow-lg"
+            onClick={() => setDossierOpen(true)}
+          >
+            <i className="bi bi-file-earmark-pdf-fill" />
+            <span>Preview &amp; Print PDF Audit Dossier</span>
+          </button>
+        }
+      />
 
       <div className="row g-3 mb-4">
         <div className="col-6 col-lg-3"><StatCard label="Total complaints" value={formatNumber(analytics.totals.total)} icon="bi-card-list" variant="primary" /></div>
         <div className="col-6 col-lg-3"><StatCard label="Resolved" value={formatNumber(analytics.totals.resolved)} icon="bi-check2-circle" variant="success" /></div>
         <div className="col-6 col-lg-3"><StatCard label="Pending" value={formatNumber(analytics.totals.pending)} icon="bi-hourglass-split" variant="warning" /></div>
         <div className="col-6 col-lg-3"><StatCard label="Resolution rate" value={`${analytics.totals.resolutionRate}%`} icon="bi-graph-up-arrow" variant="info" /></div>
+      </div>
+
+      {/* Branded PDF Dossier Spotlight Card */}
+      <div className="glass-panel border-glow rounded-4 p-4 mb-4 d-flex flex-wrap justify-content-between align-items-center gap-3 shadow-xl">
+        <div className="d-flex align-items-start gap-3">
+          <div className="stat-icon text-cyan"><i className="bi bi-file-earmark-pdf-fill" /></div>
+          <div>
+            <h6 className="fw-bold text-white mb-1">Executive Municipal PDF Audit Dossier</h6>
+            <p className="small mb-0" style={{ color: 'var(--cp-text-muted)' }}>
+              A4 print-ready summary containing citywide KPIs, department remediation rates, and the top overdue SLA watchlist.
+            </p>
+          </div>
+        </div>
+        <button type="button" className="btn btn-primary" onClick={() => setDossierOpen(true)}>
+          <i className="bi bi-printer-fill me-2" />Open PDF Dossier
+        </button>
       </div>
 
       <div className="row g-4">
@@ -119,6 +154,15 @@ export default function Reports() {
           </div>
         ))}
       </div>
+
+      <AuditDossierModal
+        open={dossierOpen}
+        onClose={() => setDossierOpen(false)}
+        analytics={analytics}
+        complaints={complaints}
+        officers={officers}
+        adminName={user?.fullName}
+      />
     </>
   );
 }

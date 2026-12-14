@@ -1622,3 +1622,33 @@ body.theme-light {
   color: #0f172a;
 }
 
+/* ==========================================================================
+   Branded Print-to-PDF Audit Dossier
+   ========================================================================== */
+
+.cp-print-only {
+  display: none;
+}
+
+@media print {
+  body > #root {
+    display: none !important;
+  }
+
+  .cp-print-only {
+    display: block !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
+  }
+
+  .cp-print-avoid-break {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  @page {
+    size: A4 portrait;
+    margin: 12mm;
+  }
+}
+

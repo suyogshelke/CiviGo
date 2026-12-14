@@ -39,4 +39,6 @@ urlpatterns = [
     path('notifications', views.notifications_list),
     path('notifications/read', views.notifications_mark_read),
     path('system/dispatch-settings', views.dispatch_settings),
+    path('system/health', views.system_health),
+    path('system/sla-alerts/send', views.send_sla_alerts),
 ]

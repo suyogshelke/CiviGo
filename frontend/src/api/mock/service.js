@@ -903,6 +903,87 @@ async function transparencyStats() {
   };
 }
 
+async function getSystemHealth() {
+  await delay(100);
+  const db = getDb();
+  const pendingBreaches = db.complaints.filter((c) => {
+    if (!isOpenStatus(c.status)) return false;
+    const slaDays = PRIORITY_META[c.priority]?.slaDays || 10;
+    return daysBetween(c.createdAt) > slaDays;
+  }).length;
+  return {
+    status: 'healthy',
+    django: {
+      status: 'online',
+      version: 'Mock Simulation',
+      pythonVersion: 'Browser Sandbox',
+      debug: false,
+      autoDispatchEnabled: Boolean(db.settings?.autoDispatchEnabled),
+    },
+    database: {
+      status: 'connected',
+      engine: 'LocalStorage Mock DB',
+      latencyMs: 1.2,
+      counts: {
+        complaints: db.complaints.length,
+        departments: db.departments.length,
+        users: db.users.length,
+      },
+    },
+    gemini: {
+      status: 'fallback',
+      configured: false,
+      model: 'Smart Assist Rule Engine',
+    },
+    storage: {
+      status: 'ephemeral',
+      provider: 'Browser Session DataURLs',
+      persistent: false,
+    },
+    email: {
+      status: 'console',
+      configured: false,
+      provider: 'Simulated Console Log',
+      host: 'mock-sandbox',
+      fromEmail: 'noreply@civigo.local',
+      pendingSlaBreaches: pendingBreaches,
+    },
+  };
+}
+
+async function sendSlaAlerts(force = false) {
+  await delay(180);
+  const db = getDb();
+  db.settings = db.settings || {};
+  db.settings.slaEmailAlerts = db.settings.slaEmailAlerts || {};
+  const breached = db.complaints.filter((c) => {
+    if (!isOpenStatus(c.status)) return false;
+    const slaDays = PRIORITY_META[c.priority]?.slaDays || 10;
+    return daysBetween(c.createdAt) > slaDays;
+  });
+  let emailsSent = 0;
+  let skippedCount = 0;
+  const notifiedTicketIds = [];
+  breached.forEach((c) => {
+    const key = `sla:${c.id}`;
+    if (db.settings.slaEmailAlerts[key] && !force) {
+      skippedCount += 1;
+      return;
+    }
+    db.settings.slaEmailAlerts[key] = new Date().toISOString();
+    emailsSent += 1;
+    notifiedTicketIds.push(c.id);
+  });
+  persist();
+  return {
+    breachedCount: breached.length,
+    emailsSent,
+    skippedCount,
+    notifiedTicketIds,
+    emailMode: 'SIMULATED',
+  };
+}
+
 async function officerStats(officerId) {
   await delay(150);
   const db = getDb();
@@ -1182,6 +1263,7 @@ export const mockService = {
   listDepartments, saveDepartment,
   listUsers, saveOfficer, toggleUserActive,
   analytics, officerStats, citizenStats, transparencyStats,
+  getSystemHealth, sendSlaAlerts,
   assistantChat,
   listNotifications, markNotificationsRead,
   resetDb,

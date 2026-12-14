@@ -1007,3 +1007,90 @@ class PublicTransparencyPortalTests(TestCase):
         self.assertEqual(len(fast_card['afterPhotos']), 1)
         self.assertEqual(fast_card['resolutionNote'], 'Asphalt laid and compacted.')
         self.assertEqual(fast_card['rating'], 5)
+
+
+class EmailAlertsAndSystemHealthTests(TestCase):
+    def setUp(self):
+        from datetime import timedelta
+        from rest_framework.test import APIClient
+        from django.utils import timezone
+        from .models import Department, User, Complaint
+
+        self.client = APIClient()
+        self.dept = Department.objects.create(name='Electrical', code='ELE')
+        self.admin = User.objects.create_user(
+            email='sysadmin@example.com', password='pw', full_name='Sys Admin', role='ADMIN'
+        )
+        self.officer = User.objects.create_user(
+            email='eleofficer@example.com', password='pw', full_name='Ele Officer', role='OFFICER', department=self.dept
+        )
+        self.citizen = User.objects.create_user(
+            email='citizen_mail@example.com', password='pw', full_name='Citizen Mail', role='CITIZEN'
+        )
+        self.active_ticket = Complaint.objects.create(
+            title='Faulty junction box', description='Sparking box', category='ELECTRICITY',
+            status='IN_PROGRESS', priority='HIGH', ward='Ward 3',
+            citizen=self.citizen, department=self.dept, assigned_officer=self.officer,
+        )
+        self.overdue_ticket = Complaint.objects.create(
+            title='Dark main road', description='Lights off 6 days', category='STREETLIGHT',
+            status='ASSIGNED', priority='CRITICAL', ward='Ward 3',
+            citizen=self.citizen, department=self.dept, assigned_officer=self.officer,
+        )
+        Complaint.objects.filter(pk=self.overdue_ticket.id).update(
+            created_at=timezone.now() - timedelta(days=5)
+        )
+
+    def test_resolution_sends_email_notification_to_citizen(self):
+        from django.core import mail
+
+        mail.outbox.clear()
+        self.client.force_authenticate(user=self.officer)
+        res = self.client.patch(
+            f'/api/complaints/{self.active_ticket.id}/status',
+            {'toStatus': 'RESOLVED', 'resolutionNote': 'Replaced circuit breaker cleanly.'},
+            format='json',
+        )
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(len(mail.outbox), 1)
+        sent = mail.outbox[0]
+        self.assertIn(self.citizen.email, sent.to)
+        self.assertIn('Resolved', sent.subject)
+        self.assertIn('Replaced circuit breaker cleanly.', sent.body)
+
+    def test_sla_breach_email_dispatch_deduplicates_and_system_health_reports_live_status(self):
+        from django.core import mail
+
+        self.client.force_authenticate(user=self.citizen)
+        self.assertEqual(self.client.get('/api/system/health').status_code, 403)
+        self.assertEqual(self.client.post('/api/system/sla-alerts/send', {}, format='json').status_code, 403)
+
+        self.client.force_authenticate(user=self.admin)
+        health_res = self.client.get('/api/system/health')
+        self.assertEqual(health_res.status_code, 200)
+        health = health_res.json()
+        self.assertEqual(health['status'], 'healthy')
+        self.assertEqual(health['django']['status'], 'online')
+        self.assertEqual(health['database']['status'], 'connected')
+        self.assertIn(health['database']['engine'], ('SQLite', 'PostgreSQL'))
+        self.assertIn('model', health['gemini'])
+        self.assertIn('provider', health['storage'])
+        self.assertEqual(health['email']['pendingSlaBreaches'], 1)
+
+        mail.outbox.clear()
+        res_send = self.client.post('/api/system/sla-alerts/send', {}, format='json')
+        self.assertEqual(res_send.status_code, 200)
+        send_body = res_send.json()
+        self.assertEqual(send_body['breachedCount'], 1)
+        self.assertEqual(send_body['emailsSent'], 1)
+        self.assertEqual(send_body['skippedCount'], 0)
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(sorted(mail.outbox[0].to), sorted([self.admin.email, self.officer.email]))
+        self.assertIn('SLA BREACH', mail.outbox[0].subject)
+
+        # Second call skips duplicate alert unless force=True
+        mail.outbox.clear()
+        res_again = self.client.post('/api/system/sla-alerts/send', {}, format='json')
+        self.assertEqual(res_again.json()['emailsSent'], 0)
+        self.assertEqual(res_again.json()['skippedCount'], 1)
+        self.assertEqual(len(mail.outbox), 0)

@@ -21,3 +21,13 @@ export async function setDispatchSettings({ autoDispatchEnabled }) {
   if (USE_MOCK) return mockService.setDispatchSettings({ autoDispatchEnabled });
   return client.patch('/system/dispatch-settings', { autoDispatchEnabled: Boolean(autoDispatchEnabled) });
 }
+
+export async function getHealth() {
+  if (USE_MOCK) return mockService.getSystemHealth();
+  return client.get('/system/health');
+}
+
+export async function sendSlaAlerts(force = false) {
+  if (USE_MOCK) return mockService.sendSlaAlerts(force);
+  return client.post('/system/sla-alerts/send', { force: Boolean(force) });
+}

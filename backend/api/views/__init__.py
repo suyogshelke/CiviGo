@@ -31,6 +31,7 @@ from .analytics import (
 )
 from .assistant import assistant_chat
 from .notifications import notifications_list, notifications_mark_read
+from .system import system_health, send_sla_alerts
 
 __all__ = [
     'login',
@@ -64,4 +65,6 @@ __all__ = [
     'assistant_chat',
     'notifications_list',
     'notifications_mark_read',
+    'system_health',
+    'send_sla_alerts',
 ]
