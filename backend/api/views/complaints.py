@@ -281,7 +281,8 @@ def update_complaint_status(request, pk):
         return Response({'message': 'Complaint not found'}, status=status.HTTP_404_NOT_FOUND)
 
     to_status = request.data.get('toStatus') or request.data.get('status')
-    remark = request.data.get('resolutionNote') or request.data.get('remark') or f'Status updated to {to_status}.'
+    raw_remark = request.data.get('resolutionNote') or request.data.get('remark')
+    remark = raw_remark or (f'Status updated to {to_status}.' if to_status else '')
 
     if to_status and to_status != c.status:
         from_status = c.status
@@ -295,6 +296,17 @@ def update_complaint_status(request, pk):
             from_status=from_status,
             to_status=to_status,
             remark=remark,
+            by_user_id=request.user.id,
+            by_name=request.user.full_name,
+            by_role=request.user.role
+        )
+    elif raw_remark and str(raw_remark).strip():
+        c.save(update_fields=['updated_at'])
+        ComplaintUpdate.objects.create(
+            complaint=c,
+            from_status=c.status,
+            to_status=c.status,
+            remark=str(raw_remark).strip(),
             by_user_id=request.user.id,
             by_name=request.user.full_name,
             by_role=request.user.role
@@ -446,3 +458,98 @@ def submit_feedback(request, pk):
         }
     )
     return Response(FeedbackSerializer(feedback).data)
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+@parser_classes([MultiPartParser, FormParser, JSONParser])
+def add_complaint_comment(request, pk):
+    """Allow the complaint reporter (or officer/admin) to post a follow-up remark & photos."""
+    try:
+        c = Complaint.objects.get(pk=pk)
+    except Complaint.DoesNotExist:
+        return Response({'message': 'Complaint not found'}, status=status.HTTP_404_NOT_FOUND)
+
+    if request.user.role == 'CITIZEN' and c.citizen_id != request.user.id:
+        return Response({'message': 'You can only comment on your own complaints'}, status=status.HTTP_403_FORBIDDEN)
+
+    if request.user.role == 'CITIZEN' and c.status in ['CLOSED', 'REJECTED']:
+        return Response({'message': 'Closed or rejected complaints cannot be updated'}, status=status.HTTP_400_BAD_REQUEST)
+
+    remark = str(request.data.get('remark') or '').strip()
+    files = request.FILES.getlist('files')
+    if not remark and not files:
+        return Response({'message': 'Please provide a follow-up remark or photo'}, status=status.HTTP_400_BAD_REQUEST)
+
+    is_officer_or_admin = request.user.role in ['OFFICER', 'ADMIN']
+    for f in files:
+        filename, file_url = save_complaint_attachment(f)
+        Attachment.objects.create(
+            complaint=c,
+            file_name=filename,
+            content_type=getattr(f, 'content_type', 'image/jpeg'),
+            size=getattr(f, 'size', 0),
+            url=file_url,
+            resolution='RESOLUTION' if is_officer_or_admin else None,
+        )
+
+    c.save(update_fields=['updated_at'])
+    ComplaintUpdate.objects.create(
+        complaint=c,
+        from_status=c.status,
+        to_status=c.status,
+        remark=remark or 'Added follow-up photo evidence.',
+        by_user_id=request.user.id,
+        by_name=request.user.full_name,
+        by_role=request.user.role,
+    )
+    return Response(ComplaintSerializer(c, context={'request': request}).data)
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+@parser_classes([MultiPartParser, FormParser, JSONParser])
+def reopen_complaint(request, pk):
+    """Reopen a RESOLVED complaint back to IN_PROGRESS if the issue persists."""
+    try:
+        c = Complaint.objects.get(pk=pk)
+    except Complaint.DoesNotExist:
+        return Response({'message': 'Complaint not found'}, status=status.HTTP_404_NOT_FOUND)
+
+    if request.user.role == 'CITIZEN' and c.citizen_id != request.user.id:
+        return Response({'message': 'You can only reopen your own complaints'}, status=status.HTTP_403_FORBIDDEN)
+    if request.user.role == 'OFFICER':
+        return Response({'message': 'Use status transition to move to In Progress'}, status=status.HTTP_403_FORBIDDEN)
+
+    if c.status != 'RESOLVED':
+        return Response({'message': 'Only resolved complaints can be reopened'}, status=status.HTTP_400_BAD_REQUEST)
+
+    remark = str(request.data.get('remark') or '').strip()
+    if not remark:
+        return Response({'message': 'Please explain why the issue needs to be reopened'}, status=status.HTTP_400_BAD_REQUEST)
+
+    files = request.FILES.getlist('files')
+    for f in files:
+        filename, file_url = save_complaint_attachment(f)
+        Attachment.objects.create(
+            complaint=c,
+            file_name=filename,
+            content_type=getattr(f, 'content_type', 'image/jpeg'),
+            size=getattr(f, 'size', 0),
+            url=file_url,
+        )
+
+    c.status = 'IN_PROGRESS'
+    c.resolved_at = None
+    c.save()
+
+    ComplaintUpdate.objects.create(
+        complaint=c,
+        from_status='RESOLVED',
+        to_status='IN_PROGRESS',
+        remark=f'Reopened by {request.user.role.lower()}: {remark}',
+        by_user_id=request.user.id,
+        by_name=request.user.full_name,
+        by_role=request.user.role,
+    )
+    return Response(ComplaintSerializer(c, context={'request': request}).data)

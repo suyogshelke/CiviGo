@@ -59,3 +59,25 @@ export async function upvote(id) {
   if (USE_MOCK) return mockService.toggleUpvote(getCurrentUser(), id);
   return client.post(`/complaints/${id}/upvote`);
 }
+
+function buildRemarkPayload(remark, files) {
+  if (files?.length) {
+    const data = new FormData();
+    if (remark) data.append('remark', remark);
+    files.forEach((f) => data.append('files', f));
+    return data;
+  }
+  return { remark };
+}
+
+export async function comment(id, { remark, files } = {}) {
+  if (USE_MOCK) return mockService.addComment(getCurrentUser(), id, { remark, files });
+  const payload = buildRemarkPayload(remark, files);
+  return client.post(`/complaints/${id}/comment`, payload, payload instanceof FormData ? { headers: { 'Content-Type': 'multipart/form-data' } } : undefined);
+}
+
+export async function reopen(id, { remark, files } = {}) {
+  if (USE_MOCK) return mockService.reopenComplaint(getCurrentUser(), id, { remark, files });
+  const payload = buildRemarkPayload(remark, files);
+  return client.post(`/complaints/${id}/reopen`, payload, payload instanceof FormData ? { headers: { 'Content-Type': 'multipart/form-data' } } : undefined);
+}

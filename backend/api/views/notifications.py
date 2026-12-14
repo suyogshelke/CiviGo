@@ -142,7 +142,31 @@ def _build_officer_notifications(user, read_keys, now):
             '_sort_rank': (2, -u.created_at.timestamp()),
         })
 
-    combined = sla_items + assign_items
+    citizen_events = (
+        ComplaintUpdate.objects.filter(complaint__assigned_officer=user, by_role='CITIZEN')
+        .exclude(from_status__isnull=True, to_status='SUBMITTED')
+        .select_related('complaint')
+        .order_by('-created_at')[:12]
+    )
+    citizen_items = []
+    for u in citizen_events:
+        c = u.complaint
+        is_reopen = u.from_status == 'RESOLVED' and u.to_status == 'IN_PROGRESS'
+        key = f"{'reopen' if is_reopen else 'comment'}:{u.id}"
+        citizen_items.append({
+            'key': key,
+            'type': 'REOPENED' if is_reopen else 'CITIZEN_COMMENT',
+            'severity': 'danger' if is_reopen else 'info',
+            'title': f"{'Ticket Reopened' if is_reopen else 'Citizen Reply'} · {_format_ticket(c)}",
+            'message': f"{u.by_name}: {u.remark or 'Added a follow-up update.'}"[:180],
+            'complaintId': c.id,
+            'link': f"/officer/complaints/{c.id}",
+            'createdAt': u.created_at.isoformat(),
+            'read': key in read_keys,
+            '_sort_rank': (0 if is_reopen else 1, -u.created_at.timestamp()),
+        })
+
+    combined = sla_items + citizen_items + assign_items
     combined.sort(key=lambda x: x['_sort_rank'])
     for item in combined:
         item.pop('_sort_rank', None)
@@ -190,6 +214,27 @@ def _build_admin_notifications(read_keys, now):
                 'read': key in read_keys,
                 '_sort_rank': (1, remaining_days),
             })
+
+    reopens = (
+        ComplaintUpdate.objects.filter(from_status='RESOLVED', to_status='IN_PROGRESS', by_role='CITIZEN')
+        .select_related('complaint', 'complaint__department')
+        .order_by('-created_at')[:8]
+    )
+    for u in reopens:
+        c = u.complaint
+        key = f"admin_reopen:{u.id}"
+        items.append({
+            'key': key,
+            'type': 'REOPENED',
+            'severity': 'danger',
+            'title': f"Ticket Reopened · {_format_ticket(c)}",
+            'message': f"{c.title} — {u.remark}"[:180],
+            'complaintId': c.id,
+            'link': f"/admin/complaints/{c.id}",
+            'createdAt': u.created_at.isoformat(),
+            'read': key in read_keys,
+            '_sort_rank': (0, -u.created_at.timestamp()),
+        })
 
     items.sort(key=lambda x: x['_sort_rank'])
     for item in items:

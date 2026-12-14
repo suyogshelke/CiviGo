@@ -289,6 +289,91 @@ async function setPriority(actor, id, priority) {
   return withNames(complaint);
 }
 
+async function appendCitizenEvidence(complaint, actorId, { toStatus, remark, files }) {
+  const now = new Date().toISOString();
+  if (files?.length) {
+    complaint.attachments = complaint.attachments || [];
+    for (const file of files) {
+      const dataUrl = await fileToDataUrl(file);
+      complaint.attachments.push({
+        id: Date.now() + complaint.attachments.length,
+        name: file.name,
+        type: file.type,
+        size: file.size,
+        dataUrl,
+        resolution: false,
+      });
+    }
+  }
+  const db = getDb();
+  const fromStatus = complaint.status;
+  if (toStatus && toStatus !== fromStatus) {
+    complaint.status = toStatus;
+    if (toStatus !== STATUS.RESOLVED) complaint.resolvedAt = null;
+  }
+  complaint.updatedAt = now;
+  const actor = db.users.find((u) => u.id === actorId);
+  db.complaintUpdates.push({
+    id: nextId('complaintUpdates'),
+    complaintId: complaint.id,
+    fromStatus,
+    toStatus: toStatus || fromStatus,
+    remark,
+    byUserId: actorId,
+    byName: actor?.fullName || 'Citizen',
+    byRole: actor?.role || ROLES.CITIZEN,
+    createdAt: now,
+  });
+  persist();
+  return withNames(complaint, actorId);
+}
+
+async function addComment(actor, id, { remark, files } = {}) {
+  await delay();
+  if (!actor) throw new MockApiError(403, 'Authentication required');
+  const db = getDb();
+  const complaint = db.complaints.find((c) => c.id === Number(id));
+  if (!complaint) throw new MockApiError(404, 'Complaint not found');
+  if (actor.role === ROLES.CITIZEN && complaint.citizenId !== actor.id) {
+    throw new MockApiError(403, 'You can only comment on your own complaints');
+  }
+  if ([STATUS.CLOSED, STATUS.REJECTED].includes(complaint.status)) {
+    throw new MockApiError(400, 'Cannot add follow-up remarks to a closed or rejected complaint');
+  }
+  const text = (remark || '').trim();
+  if (!text && !files?.length) {
+    throw new MockApiError(400, 'Please enter a remark or attach at least one photo');
+  }
+  return appendCitizenEvidence(complaint, actor.id, {
+    toStatus: complaint.status,
+    remark: text || 'Citizen uploaded follow-up evidence.',
+    files,
+  });
+}
+
+async function reopenComplaint(actor, id, { remark, files } = {}) {
+  await delay();
+  if (!actor) throw new MockApiError(403, 'Authentication required');
+  const db = getDb();
+  const complaint = db.complaints.find((c) => c.id === Number(id));
+  if (!complaint) throw new MockApiError(404, 'Complaint not found');
+  if (actor.role === ROLES.CITIZEN && complaint.citizenId !== actor.id) {
+    throw new MockApiError(403, 'You can only reopen your own complaints');
+  }
+  if (complaint.status !== STATUS.RESOLVED) {
+    throw new MockApiError(400, 'Only resolved complaints can be reopened');
+  }
+  const text = (remark || '').trim();
+  if (!text) {
+    throw new MockApiError(400, 'Please describe why this issue needs to be reopened');
+  }
+  return appendCitizenEvidence(complaint, actor.id, {
+    toStatus: STATUS.IN_PROGRESS,
+    remark: `Reopened by citizen: ${text}`,
+    files,
+  });
+}
+
 /* --------------------------------------------------------------- feedback */
 
 async function submitFeedback(citizen, complaintId, { rating, comment }) {
@@ -693,6 +778,46 @@ function buildMockNotifications(actor) {
     });
   }
 
+  if (actor.role === ROLES.OFFICER || actor.role === ROLES.ADMIN) {
+    const linkPrefix = actor.role === ROLES.ADMIN ? '/admin' : '/officer';
+    (db.complaintUpdates || []).forEach((u) => {
+      const c = db.complaints.find((item) => item.id === u.complaintId);
+      if (!c) return;
+      const officerOwned = actor.role === ROLES.OFFICER && c.assignedOfficerId === actor.id;
+      const isReopen = u.fromStatus === STATUS.RESOLVED && u.toStatus === STATUS.IN_PROGRESS;
+      if (isReopen && (actor.role === ROLES.ADMIN || officerOwned)) {
+        const key = `REOPENED:${c.id}:${u.id}`;
+        items.push({
+          key,
+          type: 'REOPENED',
+          severity: 'warning',
+          title: `Ticket ${c.ticketNumber} reopened`,
+          message: `${u.byName || 'Citizen'} reopened resolved issue: "${(u.remark || '').slice(0, 90)}"`,
+          complaintId: c.id,
+          ticketNumber: c.ticketNumber,
+          link: `${linkPrefix}/complaints/${c.id}`,
+          createdAt: u.createdAt,
+          read: readSet.has(key),
+        });
+      } else if (officerOwned && u.byRole === ROLES.CITIZEN && u.fromStatus === u.toStatus) {
+        const key = `CITIZEN_COMMENT:${c.id}:${u.id}`;
+        items.push({
+          key,
+          type: 'CITIZEN_COMMENT',
+          severity: 'info',
+          title: `Citizen reply on ${c.ticketNumber}`,
+          message: (u.remark || 'New follow-up remark posted').slice(0, 100),
+          complaintId: c.id,
+          ticketNumber: c.ticketNumber,
+          link: `/officer/complaints/${c.id}`,
+          createdAt: u.createdAt,
+          read: readSet.has(key),
+        });
+      }
+    });
+  }
+
+  items.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
   return { items: items.slice(0, 25), unreadCount: items.slice(0, 25).filter((i) => !i.read).length };
 }
 
@@ -726,6 +851,7 @@ export const mockService = {
   login, register, me, updateProfile, changePassword,
   listComplaints, listCommunityComplaints, nearbyComplaints, toggleUpvote,
   getComplaint, createComplaint, transitionComplaint, setPriority,
+  addComment, reopenComplaint,
   submitFeedback,
   listDepartments, saveDepartment,
   listUsers, saveOfficer, toggleUserActive,

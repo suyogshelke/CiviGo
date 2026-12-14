@@ -10,6 +10,8 @@ const ICON_BY_TYPE = {
   ESCALATION: 'bi-graph-up-arrow',
   ASSIGNED: 'bi-person-check-fill',
   STATUS_UPDATE: 'bi-arrow-repeat',
+  REOPENED: 'bi-arrow-counterclockwise',
+  CITIZEN_COMMENT: 'bi-chat-dots-fill',
 };
 
 const COLOR_BY_SEVERITY = {

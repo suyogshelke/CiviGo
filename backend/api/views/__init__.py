@@ -17,6 +17,8 @@ from .complaints import (
     assign_complaint,
     submit_feedback,
     toggle_complaint_upvote,
+    add_complaint_comment,
+    reopen_complaint,
 )
 from .analytics import (
     analytics_overview,
@@ -46,6 +48,8 @@ __all__ = [
     'assign_complaint',
     'submit_feedback',
     'toggle_complaint_upvote',
+    'add_complaint_comment',
+    'reopen_complaint',
     'analytics_overview',
     'analytics_officer',
     'analytics_citizen',

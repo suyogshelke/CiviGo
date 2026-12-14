@@ -13,6 +13,7 @@ import RatingStars from '../../components/common/RatingStars';
 import StatusStepper from '../../components/complaints/StatusStepper';
 import ComplaintTimeline from '../../components/complaints/ComplaintTimeline';
 import AttachmentGallery from '../../components/complaints/AttachmentGallery';
+import CitizenFollowUpPanel from '../../components/complaints/CitizenFollowUpPanel';
 import { formatTicket, formatDate, formatDateTime } from '../../utils/formatters';
 import { CATEGORIES, OPEN_STATUSES, STATUS, UPVOTE_THRESHOLDS } from '../../utils/constants';
 
@@ -135,6 +136,10 @@ export default function ComplaintDetail() {
             <h6 className="fw-bold text-white mb-2">Photo Evidence</h6>
             <AttachmentGallery attachments={complaint.attachments} />
           </div>
+
+          {isOwnComplaint && (isOpen || complaint.status === STATUS.RESOLVED) && (
+            <CitizenFollowUpPanel complaint={complaint} onUpdated={refetch} />
+          )}
 
           {/* Feedback */}
           {canRate && (

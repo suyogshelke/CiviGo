@@ -528,3 +528,155 @@ class NotificationTests(TestCase):
         res_all = self.client.post('/api/notifications/read', {'all': True}, format='json')
         self.assertEqual(res_all.status_code, 200)
         self.assertEqual(res_all.json()['unreadCount'], 0)
+
+
+class CitizenCommentAndReopenTests(TestCase):
+    def setUp(self):
+        from rest_framework.test import APIClient
+        from .models import Department, User, Complaint
+        from django.utils import timezone
+
+        self.client = APIClient()
+
+        self.dept = Department.objects.create(name='Roads & Bridges', code='ROADS')
+        self.citizen = User.objects.create_user(
+            email='reporter@example.com', password='pw', full_name='Reporter Citizen', role='CITIZEN'
+        )
+        self.other_citizen = User.objects.create_user(
+            email='bystander@example.com', password='pw', full_name='Other Citizen', role='CITIZEN'
+        )
+        self.officer = User.objects.create_user(
+            email='field@example.com', password='pw', full_name='Field Officer', role='OFFICER', department=self.dept
+        )
+        self.admin = User.objects.create_user(
+            email='chief@example.com', password='pw', full_name='Chief Admin', role='ADMIN'
+        )
+        self.open_complaint = Complaint.objects.create(
+            title='Broken culvert',
+            description='Drain culvert collapsed near bus stop',
+            category='ROADS',
+            status='IN_PROGRESS',
+            priority='MEDIUM',
+            ward='Ward 4',
+            citizen=self.citizen,
+            assigned_officer=self.officer,
+            department=self.dept,
+        )
+        self.resolved_complaint = Complaint.objects.create(
+            title='Streetlight flickering',
+            description='Pole 14 lamp shuts off every night',
+            category='STREETLIGHT',
+            status='RESOLVED',
+            priority='HIGH',
+            ward='Ward 4',
+            citizen=self.citizen,
+            assigned_officer=self.officer,
+            department=self.dept,
+            resolved_at=timezone.now(),
+        )
+        self.closed_complaint = Complaint.objects.create(
+            title='Archived pothole',
+            description='Already repaired and verified',
+            category='POTHOLE',
+            status='CLOSED',
+            priority='LOW',
+            ward='Ward 4',
+            citizen=self.citizen,
+            assigned_officer=self.officer,
+            department=self.dept,
+            resolved_at=timezone.now(),
+        )
+
+    def test_citizen_followup_comment_and_photo_notifies_officer(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        png_bytes = (
+            b'\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01'
+            b'\x08\x06\x00\x00\x00\x1f\x15c4\x00\x00\x00\nIDATx\x9cc\x00\x01\x00'
+            b'\x00\x05\x00\x01\r\n-\xb4\x00\x00\x00\x00IEND\xaeB`\x82'
+        )
+        upload = SimpleUploadedFile('followup.png', png_bytes, content_type='image/png')
+
+        self.client.force_authenticate(user=self.citizen)
+        res = self.client.post(
+            f'/api/complaints/{self.open_complaint.id}/comment',
+            {'remark': 'Water is pooling faster after rain.', 'files': upload},
+            format='multipart',
+        )
+        self.assertEqual(res.status_code, 200)
+        body = res.json()
+        self.assertEqual(body['status'], 'IN_PROGRESS')
+        self.assertTrue(any(u['remark'] == 'Water is pooling faster after rain.' for u in body['timeline']))
+        self.assertTrue(
+            any('followup.png' in (a.get('fileName') or '') and not a.get('resolution') for a in body['attachments']),
+            msg=f"Unexpected attachments: {body.get('attachments')}",
+        )
+
+        self.client.force_authenticate(user=self.officer)
+        notif_res = self.client.get('/api/notifications')
+        self.assertEqual(notif_res.status_code, 200)
+        self.assertTrue(
+            any(
+                i['complaintId'] == self.open_complaint.id and i['type'] == 'CITIZEN_COMMENT'
+                for i in notif_res.json()['items']
+            )
+        )
+
+    def test_followup_comment_permission_and_closed_guard(self):
+        self.client.force_authenticate(user=self.other_citizen)
+        res_forbidden = self.client.post(
+            f'/api/complaints/{self.open_complaint.id}/comment',
+            {'remark': 'Not my ticket'},
+            format='json',
+        )
+        self.assertEqual(res_forbidden.status_code, 403)
+
+        self.client.force_authenticate(user=self.citizen)
+        res_closed = self.client.post(
+            f'/api/complaints/{self.closed_complaint.id}/comment',
+            {'remark': 'Trying on closed ticket'},
+            format='json',
+        )
+        self.assertEqual(res_closed.status_code, 400)
+
+    def test_citizen_reopen_resolved_complaint_notifies_officer_and_admin(self):
+        self.client.force_authenticate(user=self.citizen)
+        res_bad = self.client.post(
+            f'/api/complaints/{self.open_complaint.id}/reopen',
+            {'remark': 'Not resolved yet'},
+            format='json',
+        )
+        self.assertEqual(res_bad.status_code, 400)
+
+        res = self.client.post(
+            f'/api/complaints/{self.resolved_complaint.id}/reopen',
+            {'remark': 'Lamp turned off again after 2 days.'},
+            format='json',
+        )
+        self.assertEqual(res.status_code, 200)
+        body = res.json()
+        self.assertEqual(body['status'], 'IN_PROGRESS')
+        self.assertIsNone(body['resolvedAt'])
+        self.assertTrue(
+            any(
+                u['fromStatus'] == 'RESOLVED' and u['toStatus'] == 'IN_PROGRESS'
+                and u['remark'] == 'Reopened by citizen: Lamp turned off again after 2 days.'
+                for u in body['timeline']
+            ),
+            msg=f"Unexpected timeline: {body.get('timeline')}",
+        )
+
+        self.resolved_complaint.refresh_from_db()
+        self.assertEqual(self.resolved_complaint.status, 'IN_PROGRESS')
+        self.assertIsNone(self.resolved_complaint.resolved_at)
+
+        for actor in (self.officer, self.admin):
+            self.client.force_authenticate(user=actor)
+            notif_res = self.client.get('/api/notifications')
+            self.assertEqual(notif_res.status_code, 200)
+            self.assertTrue(
+                any(
+                    i['complaintId'] == self.resolved_complaint.id and i['type'] == 'REOPENED'
+                    for i in notif_res.json()['items']
+                )
+            )
