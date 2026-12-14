@@ -17,11 +17,13 @@ urlpatterns = [
     path('users/officers/<int:pk>', views.update_officer),
     
     path('complaints', views.complaints),
+    path('complaints/nearby', views.nearby_complaints),
     path('complaints/<int:pk>', views.complaint_detail),
     path('complaints/<int:pk>/status', views.update_complaint_status),
     path('complaints/<int:pk>/priority', views.update_complaint_priority),
     path('complaints/<int:pk>/assign', views.assign_complaint),
     path('complaints/<int:pk>/feedback', views.submit_feedback),
+    path('complaints/<int:pk>/upvote', views.toggle_complaint_upvote),
     
     path('analytics/overview', views.analytics_overview),
     path('analytics/officer', views.analytics_officer),

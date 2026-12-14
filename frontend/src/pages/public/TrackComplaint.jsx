@@ -131,6 +131,12 @@ export default function TrackComplaint() {
               <div className="d-flex flex-column gap-2 align-items-end flex-shrink-0">
                 <StatusBadge status={complaint.status} />
                 <PriorityBadge priority={complaint.priority} subtle />
+                {(complaint.upvoteCount ?? 0) > 0 && (
+                  <span className="badge badge-soft">
+                    <i className="bi bi-hand-thumbs-up text-cyan me-1" />
+                    {complaint.upvoteCount} citizen {complaint.upvoteCount === 1 ? 'upvote' : 'upvotes'}
+                  </span>
+                )}
               </div>
             </div>
 

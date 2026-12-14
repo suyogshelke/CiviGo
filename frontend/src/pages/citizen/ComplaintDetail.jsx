@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import { api } from '../../api';
+import { useAuth } from '../../auth/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import useApi from '../../hooks/useApi';
 import useDocumentTitle from '../../hooks/useDocumentTitle';
@@ -13,18 +14,20 @@ import StatusStepper from '../../components/complaints/StatusStepper';
 import ComplaintTimeline from '../../components/complaints/ComplaintTimeline';
 import AttachmentGallery from '../../components/complaints/AttachmentGallery';
 import { formatTicket, formatDate, formatDateTime } from '../../utils/formatters';
-import { CATEGORIES, STATUS } from '../../utils/constants';
+import { CATEGORIES, OPEN_STATUSES, STATUS, UPVOTE_THRESHOLDS } from '../../utils/constants';
 
 export default function ComplaintDetail() {
   useDocumentTitle('Complaint details');
   const { id } = useParams();
   const navigate = useNavigate();
+  const { user } = useAuth();
   const toast = useToast();
   const { data: complaint, loading, error, refetch } = useApi(() => api.complaints.get(id), [id]);
 
   const [rating, setRating] = useState(0);
   const [comment, setComment] = useState('');
   const [savingFeedback, setSavingFeedback] = useState(false);
+  const [upvoting, setUpvoting] = useState(false);
 
   if (loading) return <Loader full />;
   if (error || !complaint) {
@@ -33,6 +36,28 @@ export default function ComplaintDetail() {
   }
 
   const canRate = [STATUS.RESOLVED, STATUS.CLOSED].includes(complaint.status);
+  const isOpen = OPEN_STATUSES.includes(complaint.status);
+  const isOwnComplaint = complaint.citizenId === user?.id;
+  const upvoteCount = complaint.upvoteCount ?? 0;
+
+  const toggleUpvote = async () => {
+    setUpvoting(true);
+    try {
+      const updated = await api.complaints.upvote(complaint.id);
+      if (updated.escalated) {
+        toast.success(`Upvoted! Ticket auto-escalated to ${updated.priority} priority.`);
+      } else if (updated.upvoted) {
+        toast.success('Added your "Me Too" upvote.');
+      } else {
+        toast.info('Removed your upvote.');
+      }
+      refetch();
+    } catch (err) {
+      toast.error(err.message || 'Could not update upvote.');
+    } finally {
+      setUpvoting(false);
+    }
+  };
 
   const submitFeedback = async () => {
     if (!rating) { toast.warning('Please select a star rating first.'); return; }
@@ -79,6 +104,24 @@ export default function ComplaintDetail() {
               <div className="text-end d-flex flex-column gap-2 align-items-end">
                 <StatusBadge status={complaint.status} />
                 <PriorityBadge priority={complaint.priority} subtle />
+                <div className="d-flex align-items-center gap-2 mt-1">
+                  <span className="badge badge-soft" style={{ fontSize: '0.72rem' }}>
+                    <i className="bi bi-hand-thumbs-up text-cyan me-1" />
+                    {upvoteCount} {upvoteCount === 1 ? 'upvote' : 'upvotes'}
+                  </span>
+                  {isOpen && !isOwnComplaint && (
+                    <button
+                      type="button"
+                      className={`btn btn-sm ${complaint.hasUpvoted ? 'btn-primary' : 'btn-outline-primary'}`}
+                      disabled={upvoting}
+                      onClick={toggleUpvote}
+                      title={`Auto-escalates to High at ${UPVOTE_THRESHOLDS.HIGH} and Critical at ${UPVOTE_THRESHOLDS.CRITICAL} upvotes`}
+                    >
+                      <i className={`bi ${complaint.hasUpvoted ? 'bi-hand-thumbs-up-fill' : 'bi-hand-thumbs-up'}`} />
+                      <span>{complaint.hasUpvoted ? 'Upvoted' : 'Me Too'}</span>
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
 

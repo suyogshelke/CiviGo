@@ -95,6 +95,12 @@ export default function ComplaintWorkspace() {
               <div className="text-end d-flex flex-column gap-1 align-items-end">
                 <StatusBadge status={complaint.status} />
                 <PriorityBadge priority={complaint.priority} />
+                {(complaint.upvoteCount ?? 0) > 0 && (
+                  <span className="badge badge-soft">
+                    <i className="bi bi-hand-thumbs-up me-1 text-cyan" />
+                    {complaint.upvoteCount} citizen {complaint.upvoteCount === 1 ? 'upvote' : 'upvotes'}
+                  </span>
+                )}
                 <small className={age > sla ? 'text-danger fw-semibold' : 'text-muted'}>
                   {age > sla ? `${age - sla} days overdue` : `${sla - age} days to SLA`}
                 </small>

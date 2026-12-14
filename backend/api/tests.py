@@ -5,7 +5,7 @@ from unittest.mock import MagicMock, patch
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase, override_settings
 from rest_framework.test import APIClient
-from api.models import Complaint, Department, User
+from api.models import Complaint, ComplaintUpvote, Department, User
 
 
 @override_settings(GEMINI_API_KEY='')
@@ -255,3 +255,118 @@ class ComplaintReliabilityTests(TestCase):
             res.json()['attachments'][0]['url'],
             'https://res.cloudinary.com/mycloud/image/upload/v1/civigo/evidence.png',
         )
+
+
+class NearbyAndUpvoteTests(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+        self.dept = Department.objects.create(name='Water Supply', code='WTR')
+        self.reporter = User.objects.create_user(
+            email='rep@test.in', password='Password123', full_name='Reporter', role='CITIZEN'
+        )
+        self.voters = [
+            User.objects.create_user(
+                email=f'voter{i}@test.in', password='Password123', full_name=f'Voter {i}', role='CITIZEN'
+            )
+            for i in range(16)
+        ]
+        self.open_near = Complaint.objects.create(
+            title='Burst pipe near Kothrud stand',
+            description='Continuous water leak flooding the lane.',
+            category='WATER_LEAKAGE',
+            status='SUBMITTED',
+            priority='MEDIUM',
+            ward='Ward 1 — Kothrud',
+            latitude=18.5074,
+            longitude=73.8077,
+            citizen=self.reporter,
+            department=self.dept,
+        )
+        self.closed_same_ward = Complaint.objects.create(
+            title='Resolved pipe issue',
+            description='Already fixed last week.',
+            category='WATER_LEAKAGE',
+            status='RESOLVED',
+            priority='LOW',
+            ward='Ward 1 — Kothrud',
+            latitude=18.5075,
+            longitude=73.8078,
+            citizen=self.reporter,
+            department=self.dept,
+        )
+        self.far_open = Complaint.objects.create(
+            title='Distant water leak',
+            description='Far away in Hadapsar.',
+            category='WATER_LEAKAGE',
+            status='SUBMITTED',
+            priority='LOW',
+            ward='Ward 7 — Hadapsar',
+            latitude=18.5089,
+            longitude=73.9260,
+            citizen=self.reporter,
+            department=self.dept,
+        )
+
+    def test_nearby_by_ward_and_category_returns_only_open_matches(self):
+        self.client.force_authenticate(user=self.voters[0])
+        res = self.client.get('/api/complaints/nearby', {
+            'ward': 'Ward 1 — Kothrud',
+            'category': 'WATER_LEAKAGE',
+        })
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual([c['id'] for c in res.json()], [self.open_near.id])
+
+    def test_nearby_by_gps_filters_within_radius_and_sets_distance(self):
+        self.client.force_authenticate(user=self.voters[0])
+        res = self.client.get('/api/complaints/nearby', {
+            'lat': '18.5080',
+            'lng': '73.8080',
+            'radiusKm': '1.5',
+        })
+        self.assertEqual(res.status_code, 200)
+        rows = res.json()
+        self.assertEqual([c['id'] for c in rows], [self.open_near.id])
+        self.assertIsNotNone(rows[0]['distanceKm'])
+        self.assertLessEqual(rows[0]['distanceKm'], 1.5)
+
+    def test_reporter_cannot_upvote_own_complaint(self):
+        self.client.force_authenticate(user=self.reporter)
+        res = self.client.post(f'/api/complaints/{self.open_near.id}/upvote')
+        self.assertEqual(res.status_code, 400)
+
+    def test_upvote_toggle_and_auto_escalation_at_5_and_15(self):
+        # First 4 upvotes keep MEDIUM priority
+        for v in self.voters[:4]:
+            ComplaintUpvote.objects.create(complaint=self.open_near, user=v)
+
+        self.client.force_authenticate(user=self.voters[4])
+        res_5 = self.client.post(f'/api/complaints/{self.open_near.id}/upvote')
+        self.assertEqual(res_5.status_code, 200)
+        d5 = res_5.json()
+        self.assertTrue(d5['upvoted'])
+        self.assertTrue(d5['escalated'])
+        self.assertEqual(d5['upvoteCount'], 5)
+        self.assertEqual(d5['priority'], 'HIGH')
+
+        # Un-upvote toggles off cleanly
+        res_off = self.client.post(f'/api/complaints/{self.open_near.id}/upvote')
+        self.assertEqual(res_off.status_code, 200)
+        self.assertFalse(res_off.json()['upvoted'])
+        self.assertEqual(res_off.json()['upvoteCount'], 4)
+
+        # Reach 15 upvotes -> auto-escalates to CRITICAL
+        for v in self.voters[4:14]:
+            ComplaintUpvote.objects.get_or_create(complaint=self.open_near, user=v)
+        self.client.force_authenticate(user=self.voters[14])
+        res_15 = self.client.post(f'/api/complaints/{self.open_near.id}/upvote')
+        self.assertEqual(res_15.status_code, 200)
+        d15 = res_15.json()
+        self.assertTrue(d15['escalated'])
+        self.assertEqual(d15['upvoteCount'], 15)
+        self.assertEqual(d15['priority'], 'CRITICAL')
+
+    def test_community_flag_returns_open_ward_issues(self):
+        self.client.force_authenticate(user=self.voters[0])
+        res = self.client.get('/api/complaints', {'community': 'true', 'ward': 'Ward 1 — Kothrud'})
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual([c['id'] for c in res.json()], [self.open_near.id])

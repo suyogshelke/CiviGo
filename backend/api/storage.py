@@ -142,3 +142,4 @@ def save_complaint_attachment(uploaded_file):
     saved_path = default_storage.save(unique_name, uploaded_file)
     stored_filename = os.path.basename(saved_path)
     return stored_filename, f"/api/files/{stored_filename}"
+

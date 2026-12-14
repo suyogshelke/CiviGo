@@ -1,6 +1,8 @@
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../../api';
 import { useAuth } from '../../auth/AuthContext';
+import { useToast } from '../../context/ToastContext';
 import useApi from '../../hooks/useApi';
 import useDocumentTitle from '../../hooks/useDocumentTitle';
 import PageHeader from '../../components/common/PageHeader';
@@ -14,11 +16,37 @@ import { formatTicket, timeAgo, truncate } from '../../utils/formatters';
 export default function CitizenDashboard() {
   useDocumentTitle('Dashboard');
   const { user } = useAuth();
+  const toast = useToast();
   const { data: stats, loading: statsLoading } = useApi(() => api.analytics.citizen(), []);
   const { data: complaints, loading: listLoading } = useApi(() => api.complaints.list({ citizenId: user.id }), [user.id]);
+  const { data: communityRows, loading: communityLoading, refetch: refetchCommunity } = useApi(
+    () => api.complaints.community({ ward: user?.ward || undefined }),
+    [user?.ward],
+  );
+  const [upvotingId, setUpvotingId] = useState(null);
 
   const recent = (complaints || []).slice(0, 5);
+  const wardIssues = (communityRows || []).filter((c) => c.citizenId !== user.id).slice(0, 5);
   const firstName = user?.fullName ? user.fullName.split(' ')[0] : 'Citizen';
+
+  const handleUpvote = async (c) => {
+    setUpvotingId(c.id);
+    try {
+      const updated = await api.complaints.upvote(c.id);
+      if (updated.escalated) {
+        toast.success(`Upvoted! Ticket auto-escalated to ${updated.priority} priority.`);
+      } else if (updated.upvoted) {
+        toast.success('Upvoted neighbor issue ("Me Too")!');
+      } else {
+        toast.info('Removed your upvote.');
+      }
+      refetchCommunity();
+    } catch (err) {
+      toast.error(err.message || 'Could not update upvote.');
+    } finally {
+      setUpvotingId(null);
+    }
+  };
 
   return (
     <>
@@ -170,6 +198,75 @@ export default function CitizenDashboard() {
                   </div>
                 </Link>
               ))}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Community Open Issues in Ward (Me Too Upvotes) */}
+      <div className="glass-panel overflow-hidden border-glow mt-4">
+        <div className="p-3.5 px-4 d-flex justify-content-between align-items-center border-bottom" style={{ borderColor: 'rgba(255, 255, 255, 0.08)' }}>
+          <div className="d-flex align-items-center gap-2">
+            <i className="bi bi-people-fill text-cyan" />
+            <span className="fw-bold text-white">
+              Open Issues in {user?.ward || 'Your Ward'}
+            </span>
+          </div>
+          <span className="badge badge-soft" style={{ fontSize: '0.7rem' }}>
+            Upvote (&ldquo;Me Too&rdquo;) to auto-escalate
+          </span>
+        </div>
+        <div className="p-0">
+          {communityLoading ? (
+            <Loader />
+          ) : wardIssues.length === 0 ? (
+            <EmptyState
+              icon="bi-check2-all"
+              title="No open community issues nearby"
+              message="There are currently no other open complaints in your ward awaiting endorsement."
+            />
+          ) : (
+            <div className="d-flex flex-column">
+              {wardIssues.map((c) => {
+                const count = c.upvoteCount ?? 0;
+                return (
+                  <div
+                    key={c.id}
+                    className="p-3.5 px-4 d-flex justify-content-between align-items-center gap-3 border-bottom flex-wrap"
+                    style={{ borderColor: 'rgba(255, 255, 255, 0.05)' }}
+                  >
+                    <div className="flex-grow-1 overflow-hidden" style={{ minWidth: 220 }}>
+                      <div className="d-flex align-items-center gap-2 flex-wrap mb-1">
+                        <span className="font-monospace text-cyan fw-bold" style={{ fontSize: '0.75rem' }}>
+                          {formatTicket(c.id, c.createdAt)}
+                        </span>
+                        <StatusBadge status={c.status} />
+                        <PriorityBadge priority={c.priority} subtle />
+                      </div>
+                      <Link to={`/citizen/complaints/${c.id}`} className="fw-semibold text-white text-decoration-none d-block text-truncate">
+                        {c.title}
+                      </Link>
+                      <small style={{ color: 'var(--cp-text-muted)' }}>
+                        {c.wardName}{c.landmark ? ` · ${c.landmark}` : ''} · {timeAgo(c.createdAt)}
+                      </small>
+                    </div>
+                    <div className="d-flex align-items-center gap-2 flex-shrink-0">
+                      <button
+                        type="button"
+                        className={`btn btn-sm ${c.hasUpvoted ? 'btn-primary' : 'btn-outline-primary'}`}
+                        disabled={upvotingId === c.id}
+                        onClick={() => handleUpvote(c)}
+                      >
+                        <i className={`bi ${c.hasUpvoted ? 'bi-hand-thumbs-up-fill' : 'bi-hand-thumbs-up'}`} />
+                        <span>{c.hasUpvoted ? 'Upvoted' : 'Me Too'} ({count})</span>
+                      </button>
+                      <Link to={`/citizen/complaints/${c.id}`} className="btn btn-sm btn-outline-light">
+                        View
+                      </Link>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           )}
         </div>

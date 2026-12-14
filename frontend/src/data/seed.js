@@ -208,6 +208,19 @@ export const complaints = generated.complaints;
 export const complaintUpdates = generated.updates;
 export const feedbackEntries = generated.feedback;
 
+/** Seed upvotes across open complaints so citizens can demo 5/15 auto-escalation. */
+const seedUpvotes = (() => {
+  const rows = [];
+  const openOnes = complaints.filter((c) => ![STATUS.RESOLVED, STATUS.CLOSED, STATUS.REJECTED].includes(c.status));
+  openOnes.slice(0, 6).forEach((c, idx) => {
+    const count = idx === 0 ? 4 : (idx % 3) + 1;
+    for (let u = 0; u < count; u += 1) {
+      rows.push({ complaintId: c.id, userId: 200 + u, createdAt: c.createdAt });
+    }
+  });
+  return rows;
+})();
+
 /** A fresh deep clone of the seed — the mock DB resets from this. */
 export function freshSeed() {
   return {
@@ -216,5 +229,6 @@ export function freshSeed() {
     complaints: structuredClone(complaints),
     complaintUpdates: structuredClone(complaintUpdates),
     feedback: structuredClone(feedbackEntries),
+    upvotes: structuredClone(seedUpvotes),
   };
 }

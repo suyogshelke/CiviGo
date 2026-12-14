@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { CATEGORIES, CATEGORY_KEYS, PRIORITY, PRIORITY_META, WARDS } from '../../utils/constants';
 import { validateComplaint, hasErrors } from '../../utils/validators';
 import ImageUploader from './ImageUploader';
+import NearbyDuplicatesPanel from './NearbyDuplicatesPanel';
 
 const EMPTY = {
   title: '', category: '', description: '', ward: '', landmark: '',
@@ -145,6 +146,15 @@ export default function ComplaintForm({ onSubmit, submitting, initialValues = nu
               </span>
             )}
           </div>
+        </div>
+
+        <div className="col-12">
+          <NearbyDuplicatesPanel
+            ward={form.ward}
+            category={form.category}
+            latitude={form.latitude}
+            longitude={form.longitude}
+          />
         </div>
 
         <div className="col-12">

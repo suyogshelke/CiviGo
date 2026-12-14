@@ -84,6 +84,9 @@ class ComplaintSerializer(serializers.ModelSerializer):
     attachments = AttachmentSerializer(many=True, read_only=True)
     timeline = ComplaintUpdateSerializer(many=True, read_only=True)
     feedback = FeedbackSerializer(read_only=True)
+    upvoteCount = serializers.SerializerMethodField()
+    hasUpvoted = serializers.SerializerMethodField()
+    distanceKm = serializers.SerializerMethodField()
 
     class Meta:
         model = Complaint
@@ -92,7 +95,8 @@ class ComplaintSerializer(serializers.ModelSerializer):
             'status', 'priority', 'departmentId', 'departmentName',
             'wardName', 'landmark', 'pincode', 'latitude', 'longitude',
             'citizenId', 'citizenName', 'assignedOfficerId', 'assignedOfficerName',
-            'createdAt', 'updatedAt', 'resolvedAt', 'attachments', 'timeline', 'feedback'
+            'createdAt', 'updatedAt', 'resolvedAt', 'attachments', 'timeline', 'feedback',
+            'upvoteCount', 'hasUpvoted', 'distanceKm',
         ]
 
     def get_categoryLabel(self, obj):
@@ -106,3 +110,21 @@ class ComplaintSerializer(serializers.ModelSerializer):
 
     def get_assignedOfficerName(self, obj):
         return obj.assigned_officer.full_name if obj.assigned_officer else None
+
+    def get_upvoteCount(self, obj):
+        annotated = getattr(obj, 'upvote_count', None)
+        return annotated if annotated is not None else obj.upvotes.count()
+
+    def get_hasUpvoted(self, obj):
+        request = self.context.get('request')
+        user = getattr(request, 'user', None)
+        if not user or not user.is_authenticated:
+            return False
+        prefetched = getattr(obj, '_user_upvoted_ids', None)
+        if prefetched is not None:
+            return obj.id in prefetched
+        return obj.upvotes.filter(user=user).exists()
+
+    def get_distanceKm(self, obj):
+        dist = getattr(obj, '_distance_km', None)
+        return round(dist, 2) if dist is not None else None

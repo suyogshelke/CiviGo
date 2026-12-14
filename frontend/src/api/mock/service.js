@@ -9,9 +9,10 @@
 import { getDb, persist, nextId, resetDb } from './db';
 import { delay, MockApiError, signFakeToken, sanitiseUser, fileToDataUrl } from './helpers';
 import {
-  STATUS, ROLES, CATEGORIES, PRIORITY_META, canTransition, isOpenStatus,
+  STATUS, ROLES, CATEGORIES, PRIORITY, PRIORITY_META, UPVOTE_THRESHOLDS, canTransition, isOpenStatus,
 } from '../../utils/constants';
 import { daysBetween } from '../../utils/formatters';
+import { getCurrentUser } from '../../auth/session';
 import { runAssistantFallback } from './assistantFallback';
 
 /* ------------------------------------------------------------------- auth */
@@ -85,15 +86,30 @@ async function changePassword(userId, { currentPassword, newPassword }) {
 
 /* ------------------------------------------------------- complaint helpers */
 
-const withNames = (c) => {
+const withNames = (c, currentUserId = null) => {
   const db = getDb();
   const dept = db.departments.find((d) => d.id === c.departmentId);
+  const upvotes = (db.upvotes || []).filter((u) => u.complaintId === c.id);
+  const uid = currentUserId ?? getCurrentUser()?.id ?? null;
   return {
     ...c,
     departmentName: dept ? dept.name : '—',
     categoryLabel: CATEGORIES[c.category]?.label || c.category,
+    upvoteCount: upvotes.length,
+    hasUpvoted: uid ? upvotes.some((u) => u.userId === uid) : false,
   };
 };
+
+function haversineKm(lat1, lng1, lat2, lng2) {
+  const R = 6371;
+  const toRad = (v) => (Number(v) * Math.PI) / 180;
+  const p1 = toRad(lat1);
+  const p2 = toRad(lat2);
+  const dp = toRad(lat2 - lat1);
+  const dl = toRad(lng2 - lng1);
+  const a = Math.sin(dp / 2) ** 2 + Math.cos(p1) * Math.cos(p2) * Math.sin(dl / 2) ** 2;
+  return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
 
 function autoRoute(category) {
   const db = getDb();
@@ -509,9 +525,106 @@ async function assistantChat({ message, context, imageName = '' }) {
   return runAssistantFallback(message, context, { lookupMockDb: true, imageName });
 }
 
+async function listCommunityComplaints(actor, filters = {}) {
+  await delay();
+  const db = getDb();
+  let rows = db.complaints
+    .filter((c) => isOpenStatus(c.status))
+    .map((c) => withNames(c, actor?.id));
+  if (filters.ward) rows = rows.filter((c) => c.wardName === filters.ward);
+  if (filters.category) rows = rows.filter((c) => c.category === filters.category);
+  rows.sort((a, b) => (b.upvoteCount - a.upvoteCount) || (new Date(b.createdAt) - new Date(a.createdAt)));
+  return rows;
+}
+
+async function nearbyComplaints(actor, { ward, category, lat, lng, radiusKm = 1.5, limit = 5 } = {}) {
+  await delay(140);
+  const hasGps = lat !== undefined && lat !== null && lat !== '' && lng !== undefined && lng !== null && lng !== '';
+  const hasWardCat = Boolean(ward && category);
+  if (!hasGps && !hasWardCat) return [];
+
+  const db = getDb();
+  const matches = [];
+  for (const raw of db.complaints) {
+    if (!isOpenStatus(raw.status)) continue;
+    if (category && raw.category !== category) continue;
+
+    let dist = null;
+    if (hasGps && raw.latitude != null && raw.longitude != null) {
+      dist = haversineKm(lat, lng, raw.latitude, raw.longitude);
+    }
+    const wardMatch = Boolean(ward && raw.wardName === ward);
+    const gpsMatch = dist !== null && dist <= Number(radiusKm);
+    if ((hasWardCat && wardMatch) || gpsMatch) {
+      matches.push({
+        ...withNames(raw, actor?.id),
+        distanceKm: dist !== null ? Number(dist.toFixed(2)) : null,
+      });
+    }
+  }
+  matches.sort((a, b) => {
+    const da = a.distanceKm ?? 9999;
+    const dbDist = b.distanceKm ?? 9999;
+    if (da !== dbDist) return da - dbDist;
+    if (b.upvoteCount !== a.upvoteCount) return b.upvoteCount - a.upvoteCount;
+    return new Date(b.createdAt) - new Date(a.createdAt);
+  });
+  return matches.slice(0, limit);
+}
+
+async function toggleUpvote(actor, id) {
+  await delay(140);
+  if (!actor || actor.role !== ROLES.CITIZEN) throw new MockApiError(403, 'Only citizens can upvote open complaints');
+  const db = getDb();
+  const complaint = db.complaints.find((c) => c.id === Number(id));
+  if (!complaint) throw new MockApiError(404, 'Complaint not found');
+  if (!isOpenStatus(complaint.status)) throw new MockApiError(400, 'Only open complaints can be upvoted');
+  if (complaint.citizenId === actor.id) throw new MockApiError(400, 'You already reported this issue');
+
+  db.upvotes = db.upvotes || [];
+  const idx = db.upvotes.findIndex((u) => u.complaintId === complaint.id && u.userId === actor.id);
+  let upvoted = false;
+  let escalated = false;
+
+  if (idx >= 0) {
+    db.upvotes.splice(idx, 1);
+  } else {
+    db.upvotes.push({ complaintId: complaint.id, userId: actor.id, createdAt: new Date().toISOString() });
+    upvoted = true;
+    const count = db.upvotes.filter((u) => u.complaintId === complaint.id).length;
+    const rank = { LOW: 1, MEDIUM: 2, HIGH: 3, CRITICAL: 4 };
+    let target = null;
+    if (count >= UPVOTE_THRESHOLDS.CRITICAL && rank[complaint.priority] < rank.CRITICAL) {
+      target = PRIORITY.CRITICAL;
+    } else if (count >= UPVOTE_THRESHOLDS.HIGH && rank[complaint.priority] < rank.HIGH) {
+      target = PRIORITY.HIGH;
+    }
+    if (target) {
+      const old = complaint.priority;
+      complaint.priority = target;
+      complaint.updatedAt = new Date().toISOString();
+      escalated = true;
+      db.complaintUpdates.push({
+        id: nextId('complaintUpdates'),
+        complaintId: complaint.id,
+        fromStatus: complaint.status,
+        toStatus: complaint.status,
+        remark: `Priority auto-escalated from ${old} to ${target} after reaching ${count} citizen upvotes.`,
+        byUserId: actor.id,
+        byName: 'System Auto-Escalation',
+        byRole: 'SYSTEM',
+        createdAt: complaint.updatedAt,
+      });
+    }
+  }
+  persist();
+  return { ...withNames(complaint, actor.id), upvoted, escalated };
+}
+
 export const mockService = {
   login, register, me, updateProfile, changePassword,
-  listComplaints, getComplaint, createComplaint, transitionComplaint, setPriority,
+  listComplaints, listCommunityComplaints, nearbyComplaints, toggleUpvote,
+  getComplaint, createComplaint, transitionComplaint, setPriority,
   submitFeedback,
   listDepartments, saveDepartment,
   listUsers, saveOfficer, toggleUserActive,

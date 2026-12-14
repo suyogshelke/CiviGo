@@ -42,3 +42,20 @@ export async function assign(id, officerId, remark) {
   if (USE_MOCK) return mockService.transitionComplaint(getCurrentUser(), id, { toStatus: 'ASSIGNED', officerId, remark });
   return client.patch(`/complaints/${id}/assign`, { officerId, remark });
 }
+
+export async function community(filters = {}) {
+  if (USE_MOCK) return mockService.listCommunityComplaints(getCurrentUser(), filters);
+  return client.get('/complaints', { params: { ...filters, community: true } });
+}
+
+export async function nearby({ ward, category, lat, lng, radiusKm = 1.5, limit = 5 } = {}) {
+  if (USE_MOCK) return mockService.nearbyComplaints(getCurrentUser(), { ward, category, lat, lng, radiusKm, limit });
+  return client.get('/complaints/nearby', {
+    params: { ward, category, lat, lng, radiusKm, limit },
+  });
+}
+
+export async function upvote(id) {
+  if (USE_MOCK) return mockService.toggleUpvote(getCurrentUser(), id);
+  return client.post(`/complaints/${id}/upvote`);
+}

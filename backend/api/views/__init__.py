@@ -10,11 +10,13 @@ from .users import (
 )
 from .complaints import (
     complaints,
+    nearby_complaints,
     complaint_detail,
     update_complaint_status,
     update_complaint_priority,
     assign_complaint,
     submit_feedback,
+    toggle_complaint_upvote,
 )
 from .analytics import (
     analytics_overview,
@@ -36,11 +38,13 @@ __all__ = [
     'create_officer',
     'update_officer',
     'complaints',
+    'nearby_complaints',
     'complaint_detail',
     'update_complaint_status',
     'update_complaint_priority',
     'assign_complaint',
     'submit_feedback',
+    'toggle_complaint_upvote',
     'analytics_overview',
     'analytics_officer',
     'analytics_citizen',

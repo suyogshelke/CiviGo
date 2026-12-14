@@ -137,3 +137,15 @@ class Feedback(models.Model):
     comment = models.TextField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
+
+
+class ComplaintUpvote(models.Model):
+    complaint = models.ForeignKey(Complaint, on_delete=models.CASCADE, related_name='upvotes')
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='complaint_upvotes')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        unique_together = ('complaint', 'user')
+
+    def __str__(self):
+        return f"Upvote({self.user_id} -> {self.complaint_id})"

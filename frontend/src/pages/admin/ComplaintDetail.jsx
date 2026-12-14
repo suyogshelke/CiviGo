@@ -98,6 +98,12 @@ export default function ComplaintDetail() {
               <div className="text-end d-flex flex-column gap-1 align-items-end">
                 <StatusBadge status={complaint.status} />
                 <PriorityBadge priority={complaint.priority} />
+                {(complaint.upvoteCount ?? 0) > 0 && (
+                  <span className="badge badge-soft">
+                    <i className="bi bi-hand-thumbs-up me-1 text-cyan" />
+                    {complaint.upvoteCount} citizen {complaint.upvoteCount === 1 ? 'upvote' : 'upvotes'}
+                  </span>
+                )}
               </div>
             </div>
             <div className="py-4 my-2 border-top border-bottom"><StatusStepper status={complaint.status} /></div>

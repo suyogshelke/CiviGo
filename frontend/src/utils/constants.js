@@ -164,3 +164,6 @@ export const UPLOAD_RULES = {
 
 export const APP_NAME = import.meta.env.VITE_APP_NAME || 'CiviGo';
 export const APP_TAGLINE = 'Smart Civic Issue Resolution & Monitoring System';
+
+export const UPVOTE_THRESHOLDS = { HIGH: 5, CRITICAL: 15 };
+export const NEARBY_RADIUS_KM = 1.5;

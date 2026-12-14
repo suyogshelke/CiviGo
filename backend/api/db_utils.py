@@ -11,9 +11,9 @@ def reset_db_sequences():
     do not advance automatically, causing nextval() to start from 1 and fail
     with duplicate key violations.
     """
-    from .models import User, Department, Complaint, ComplaintUpdate, Attachment, Feedback
+    from .models import User, Department, Complaint, ComplaintUpdate, Attachment, Feedback, ComplaintUpvote
 
-    models = [User, Department, Complaint, ComplaintUpdate, Attachment, Feedback]
+    models = [User, Department, Complaint, ComplaintUpdate, Attachment, Feedback, ComplaintUpvote]
 
     if connection.vendor == 'postgresql':
         try:
