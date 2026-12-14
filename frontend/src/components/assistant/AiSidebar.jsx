@@ -1,8 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useAssistant } from '../../context/AssistantContext';
 import { useAuth } from '../../auth/AuthContext';
-import { CATEGORIES, PRIORITY_META, ROLES, STATUS_META } from '../../utils/constants';
-import { formatTicket } from '../../utils/formatters';
+import { useToast } from '../../context/ToastContext';
+import { CATEGORIES, PRIORITY_META, ROLES, STATUS_META, UPLOAD_RULES } from '../../utils/constants';
+import { formatBytes, formatTicket } from '../../utils/formatters';
+import { validateFile } from '../../utils/validators';
 
 function getQuickPrompts(role) {
   if (role === ROLES.OFFICER) {
@@ -27,7 +29,7 @@ function getQuickPrompts(role) {
   ];
 }
 
-function ComplaintDraftCard({ draft, onApply }) {
+function ComplaintDraftCard({ draft, attachedFile, onApply }) {
   const cat = CATEGORIES[draft.category];
   const pri = PRIORITY_META[draft.priority];
 
@@ -57,15 +59,18 @@ function ComplaintDraftCard({ draft, onApply }) {
         {draft.landmark && (
           <span><i className="bi bi-signpost me-1" />{draft.landmark}</span>
         )}
+        {attachedFile && (
+          <span className="text-cyan"><i className="bi bi-image me-1" />Photo included</span>
+        )}
       </div>
 
       <button
         type="button"
         className="btn btn-primary btn-sm w-100"
-        onClick={() => onApply(draft)}
+        onClick={() => onApply(draft, attachedFile)}
       >
         <i className="bi bi-magic" />
-        <span>Auto-Fill Complaint Form</span>
+        <span>{attachedFile ? 'Auto-Fill Form & Attach Photo' : 'Auto-Fill Complaint Form'}</span>
       </button>
     </div>
   );
@@ -104,6 +109,7 @@ function TicketPreviewCard({ ticket, onOpen }) {
 
 export default function AiSidebar() {
   const { user } = useAuth();
+  const toast = useToast();
   const {
     open, busy, mode, messages,
     openSidebar, closeSidebar, clearChat,
@@ -111,8 +117,19 @@ export default function AiSidebar() {
   } = useAssistant();
 
   const [input, setInput] = useState('');
+  const [photoFile, setPhotoFile] = useState(null);
+  const [dragging, setDragging] = useState(false);
   const endRef = useRef(null);
   const inputRef = useRef(null);
+  const fileInputRef = useRef(null);
+
+  const photoPreviewUrl = useMemo(() => (photoFile ? URL.createObjectURL(photoFile) : null), [photoFile]);
+
+  useEffect(() => {
+    return () => {
+      if (photoPreviewUrl) URL.revokeObjectURL(photoPreviewUrl);
+    };
+  }, [photoPreviewUrl]);
 
   useEffect(() => {
     if (open) {
@@ -121,19 +138,30 @@ export default function AiSidebar() {
     }
   }, [open, messages.length, busy]);
 
+  const attachPhoto = (file) => {
+    if (!file) return;
+    const problem = validateFile(file);
+    if (problem) {
+      toast.warning(problem);
+      return;
+    }
+    setPhotoFile(file);
+  };
+
   const handleSubmit = (e) => {
     e.preventDefault();
-    if (!input.trim() || busy) return;
+    if ((!input.trim() && !photoFile) || busy) return;
     const text = input;
+    const fileToSend = photoFile;
     setInput('');
-    sendMessage(text);
+    setPhotoFile(null);
+    sendMessage(text, fileToSend);
   };
 
   const quickPrompts = getQuickPrompts(user?.role);
 
   return (
     <>
-      {/* Floating launcher button */}
       {!open && (
         <button
           type="button"
@@ -147,7 +175,6 @@ export default function AiSidebar() {
         </button>
       )}
 
-      {/* Mobile / tablet backdrop */}
       {open && (
         <button
           type="button"
@@ -157,11 +184,18 @@ export default function AiSidebar() {
         />
       )}
 
-      {/* Compact right slide-over sidebar */}
       <aside
-        className={`cp-ai-drawer glass-panel border-glow ${open ? 'open' : ''}`}
+        className={`cp-ai-drawer glass-panel border-glow ${open ? 'open' : ''} ${dragging ? 'dragging' : ''}`}
         aria-hidden={!open}
         aria-label="CiviGo AI Assistant Sidebar"
+        onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
+        onDragLeave={() => setDragging(false)}
+        onDrop={(e) => {
+          e.preventDefault();
+          setDragging(false);
+          const dropped = e.dataTransfer.files?.[0];
+          if (dropped) attachPhoto(dropped);
+        }}
       >
         {/* Header */}
         <div className="cp-ai-header d-flex align-items-center justify-content-between px-3 py-3 border-bottom">
@@ -177,7 +211,7 @@ export default function AiSidebar() {
                 </span>
               </div>
               <div className="small" style={{ color: 'var(--cp-text-secondary)', fontSize: '0.72rem' }}>
-                Complaint Copilot &amp; Guide
+                Photo &amp; Text Complaint Copilot
               </div>
             </div>
           </div>
@@ -229,10 +263,21 @@ export default function AiSidebar() {
                 className={`d-flex flex-column ${isUser ? 'align-items-end' : 'align-items-start'}`}
               >
                 <div className={`cp-ai-bubble ${isUser ? 'user' : 'assistant'}`}>
+                  {m.imagePreviewUrl && (
+                    <img
+                      src={m.imagePreviewUrl}
+                      alt={m.imageName || 'Attached civic issue'}
+                      className="cp-ai-msg-img mb-2"
+                    />
+                  )}
                   <div style={{ whiteSpace: 'pre-wrap' }}>{m.text}</div>
 
                   {m.action?.type === 'FILL_COMPLAINT' && (
-                    <ComplaintDraftCard draft={m.action.payload} onApply={applyDraft} />
+                    <ComplaintDraftCard
+                      draft={m.action.payload}
+                      attachedFile={m.action.attachedFile || null}
+                      onApply={applyDraft}
+                    />
                   )}
 
                   {m.action?.type === 'SHOW_TICKET' && (
@@ -258,7 +303,7 @@ export default function AiSidebar() {
             <div className="d-flex align-items-start">
               <div className="cp-ai-bubble assistant d-flex align-items-center gap-2">
                 <span className="spinner-border spinner-border-sm text-cyan" role="status" />
-                <span className="small">Thinking…</span>
+                <span className="small">Analyzing…</span>
               </div>
             </div>
           )}
@@ -268,12 +313,58 @@ export default function AiSidebar() {
 
         {/* Composer */}
         <form onSubmit={handleSubmit} className="p-3 border-top" style={{ borderColor: 'var(--cp-border)' }}>
+          {photoFile && photoPreviewUrl && (
+            <div className="cp-ai-photo-bar d-flex align-items-center gap-2 p-2 rounded-3 mb-2">
+              <img
+                src={photoPreviewUrl}
+                alt={photoFile.name}
+                className="rounded-2 flex-shrink-0"
+                style={{ width: 42, height: 42, objectFit: 'cover' }}
+              />
+              <div className="flex-grow-1 overflow-hidden">
+                <div className="small fw-semibold text-truncate text-white">{photoFile.name}</div>
+                <div className="small" style={{ color: 'var(--cp-text-secondary)', fontSize: '0.72rem' }}>
+                  {formatBytes(photoFile.size)} · Ready for AI photo analysis
+                </div>
+              </div>
+              <button
+                type="button"
+                className="btn btn-sm btn-light px-2 py-1"
+                onClick={() => setPhotoFile(null)}
+                aria-label="Remove attached photo"
+              >
+                <i className="bi bi-x" />
+              </button>
+            </div>
+          )}
+
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept={UPLOAD_RULES.accept}
+            hidden
+            onChange={(e) => {
+              attachPhoto(e.target.files?.[0]);
+              e.target.value = '';
+            }}
+          />
+
           <div className="input-group">
+            <button
+              type="button"
+              className="btn btn-outline-light px-2.5"
+              onClick={() => fileInputRef.current?.click()}
+              disabled={busy}
+              title="Attach issue photo (JPG, PNG, WebP)"
+              aria-label="Attach issue photo"
+            >
+              <i className="bi bi-camera-fill text-cyan" />
+            </button>
             <input
               ref={inputRef}
               type="text"
               className="form-control"
-              placeholder="Describe an issue or ask for help…"
+              placeholder={photoFile ? 'Optional landmark or ward…' : 'Describe issue or attach photo…'}
               value={input}
               maxLength={600}
               onChange={(e) => setInput(e.target.value)}
@@ -282,7 +373,7 @@ export default function AiSidebar() {
             <button
               type="submit"
               className="btn btn-primary px-3"
-              disabled={busy || !input.trim()}
+              disabled={busy || (!input.trim() && !photoFile)}
               aria-label="Send message"
             >
               <i className="bi bi-send-fill" />
@@ -293,4 +384,3 @@ export default function AiSidebar() {
     </>
   );
 }
-

@@ -9,9 +9,9 @@ const EMPTY = {
 };
 
 /** The citizen complaint submission form, with live validation and AI prefill support. */
-export default function ComplaintForm({ onSubmit, submitting, initialValues = null, draftVersion = 0 }) {
+export default function ComplaintForm({ onSubmit, submitting, initialValues = null, initialFiles = [], draftVersion = 0 }) {
   const [form, setForm] = useState(() => (initialValues ? { ...EMPTY, ...initialValues } : EMPTY));
-  const [files, setFiles] = useState([]);
+  const [files, setFiles] = useState(() => (initialFiles?.length ? initialFiles : []));
   const [errors, setErrors] = useState({});
   const [locating, setLocating] = useState(false);
 
@@ -23,8 +23,11 @@ export default function ComplaintForm({ onSubmit, submitting, initialValues = nu
       latitude: prev.latitude,
       longitude: prev.longitude,
     }));
+    if (initialFiles?.length) {
+      setFiles(initialFiles);
+    }
     setErrors({});
-  }, [initialValues, draftVersion]);
+  }, [initialValues, initialFiles, draftVersion]);
 
   const set = (patch) => setForm((f) => ({ ...f, ...patch }));
 

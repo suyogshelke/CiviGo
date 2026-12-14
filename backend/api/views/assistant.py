@@ -1,11 +1,14 @@
+import base64
 import json
 import logging
+import os
 import re
 import urllib.error
 import urllib.request
 from django.conf import settings
 from rest_framework import status
-from rest_framework.decorators import api_view, permission_classes
+from rest_framework.decorators import api_view, parser_classes, permission_classes
+from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 
@@ -18,6 +21,9 @@ VALID_CATEGORIES = list(CATEGORY_LABELS.keys()) + ['ENCROACHMENT']
 VALID_PRIORITIES = ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL']
 PRIORITY_SLA_DAYS = {'LOW': 15, 'MEDIUM': 10, 'HIGH': 5, 'CRITICAL': 2}
 OPEN_STATUSES = ['SUBMITTED', 'UNDER_REVIEW', 'ASSIGNED', 'IN_PROGRESS']
+ALLOWED_IMAGE_TYPES = {'image/jpeg', 'image/png', 'image/webp'}
+EXT_TO_MIME = {'.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp'}
+MAX_IMAGE_BYTES = 5 * 1024 * 1024
 
 DEFAULT_WARDS = [
     'Ward 1 — Kothrud',
@@ -165,9 +171,16 @@ def _lookup_ticket_summary(ticket_id):
     }
 
 
-def _build_system_instruction(ctx, ticket_info):
+def _build_system_instruction(ctx, ticket_info, has_image=False):
     """Create the Gemini system prompt grounded in CiviGo enums and live context."""
     routes = NAV_ROUTES_BY_ROLE.get(ctx['role'], NAV_ROUTES_BY_ROLE['PUBLIC'])
+    image_guidance = (
+        "\nPhoto analysis rules:\n"
+        "- The user attached an image. Inspect the photo carefully to identify the civic problem (pothole, overflowing garbage, water leakage, drainage blockage, broken streetlight, fallen pole/wires, traffic signal fault, illegal encroachment, stray animals, etc.).\n"
+        "- If the photo depicts a civic issue, ALWAYS set actionType='FILL_COMPLAINT', generate a concise 10-120 char title, pick the best category from VALID_CATEGORIES, infer severity priority (LOW/MEDIUM/HIGH/CRITICAL), and write a factual >=25 char description combining what is visible in the photo with any user text (ward, landmark, duration).\n"
+        "- If the image does NOT show a civic/municipal issue, politely explain what you see and ask for a clearer civic issue photo with actionType='NONE'.\n"
+    ) if has_image else ""
+
     return (
         "You are CiviGo AI, a concise, helpful municipal assistant embedded in a slim sidebar of the CiviGo Smart Civic Issue Resolution web app.\n"
         "Your primary goals:\n"
@@ -191,10 +204,11 @@ def _build_system_instruction(ctx, ticket_info):
         "- If the user asks to check a specific ticket ID and Referenced ticket lookup is present, set actionType='SHOW_TICKET' with ticketId.\n"
         "- If the user explicitly asks to open/go to a page, set actionType='NAVIGATE' and path from allowed navigation routes.\n"
         "- Otherwise set actionType='NONE'.\n"
+        f"{image_guidance}"
     )
 
 
-def _call_gemini(message, history, ctx, ticket_info):
+def _call_gemini(message, history, ctx, ticket_info, image_payload=None):
     """Call Google Gemini generateContent REST API with structured JSON output."""
     api_key = getattr(settings, 'GEMINI_API_KEY', '')
     if not api_key:
@@ -209,11 +223,20 @@ def _call_gemini(message, history, ctx, ticket_info):
         text = str(item.get('text', '')).strip()
         if text:
             contents.append({'role': role, 'parts': [{'text': text[:1500]}]})
-    contents.append({'role': 'user', 'parts': [{'text': message[:2000]}]})
+
+    user_parts = [{'text': message[:2000]}]
+    if image_payload:
+        user_parts.append({
+            'inlineData': {
+                'mimeType': image_payload['mime_type'],
+                'data': image_payload['b64'],
+            }
+        })
+    contents.append({'role': 'user', 'parts': user_parts})
 
     body = {
         'systemInstruction': {
-            'parts': [{'text': _build_system_instruction(ctx, ticket_info)}],
+            'parts': [{'text': _build_system_instruction(ctx, ticket_info, has_image=bool(image_payload))}],
         },
         'contents': contents,
         'generationConfig': {
@@ -249,7 +272,8 @@ def _call_gemini(message, history, ctx, ticket_info):
         headers={'Content-Type': 'application/json'},
         method='POST',
     )
-    with urllib.request.urlopen(req, timeout=18) as resp:
+    timeout_sec = 28 if image_payload else 18
+    with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
         raw = json.loads(resp.read().decode('utf-8'))
 
     candidates = raw.get('candidates') or []
@@ -376,13 +400,13 @@ def _build_draft_from_message(message, ctx):
     }
 
 
-def _fallback_assistant_reply(message, ctx, ticket_info):
+def _fallback_assistant_reply(message, ctx, ticket_info, image_name=''):
     """Keyword-based fallback engine used when GEMINI_API_KEY is absent or unreachable."""
     lower = message.lower().strip()
     ticket_id = _extract_ticket_id(message)
 
     # 1. Explicit ticket lookup
-    if ticket_id is not None:
+    if ticket_id is not None and not image_name:
         if ticket_info:
             return {
                 'reply': (
@@ -398,8 +422,24 @@ def _fallback_assistant_reply(message, ctx, ticket_info):
             'action': {'type': 'NAVIGATE', 'payload': {'path': '/track'}},
         }
 
-    # 2. Complaint drafting / registration help
-    draft = _build_draft_from_message(message, ctx)
+    # 2. Complaint drafting / registration help (including photo uploads)
+    draft_input = f"{message} {image_name}".strip()
+    draft = _build_draft_from_message(draft_input, ctx)
+    if not draft and image_name:
+        ward = ctx.get('userWard') or ''
+        draft = {
+            'title': f"Civic issue reported with photo in {ward or 'local ward'}"[:120],
+            'category': 'OTHER',
+            'priority': 'MEDIUM',
+            'description': (
+                f"Citizen attached photo evidence ({image_name}). "
+                f"{message if len(message) >= 20 else 'Please inspect the uploaded site photo and verify details.'}"
+            )[:2000],
+            'ward': ward,
+            'landmark': _detect_landmark(message),
+            'pincode': ctx.get('userPincode') or '',
+        }
+
     if draft:
         missing = []
         if not draft['ward']:
@@ -408,9 +448,10 @@ def _fallback_assistant_reply(message, ctx, ticket_info):
             missing.append('nearby landmark')
         missing_hint = f" Please also confirm the {' and '.join(missing)} on the form." if missing else ''
         cat_label = CATEGORY_LABELS.get(draft['category'], draft['category'])
+        photo_note = " (with your photo attached)" if image_name else ""
         return {
             'reply': (
-                f"I prepared a {cat_label} complaint draft with {draft['priority']} priority "
+                f"I prepared a {cat_label} complaint draft{photo_note} with {draft['priority']} priority "
                 f"({PRIORITY_SLA_DAYS[draft['priority']]}-day SLA target).{missing_hint} Click Auto-Fill Complaint Form below to review and submit."
             ),
             'mode': 'fallback',
@@ -473,27 +514,89 @@ def _fallback_assistant_reply(message, ctx, ticket_info):
     }
 
 
+def _parse_json_field(raw_val, default):
+    if isinstance(raw_val, str):
+        try:
+            return json.loads(raw_val)
+        except json.JSONDecodeError:
+            return default
+    return raw_val if raw_val is not None else default
+
+
+def _extract_image_payload(request):
+    """Validate and base64-encode an uploaded image if present."""
+    image_file = request.FILES.get('image')
+    if not image_file:
+        return None, None, None
+
+    content_type = (getattr(image_file, 'content_type', '') or '').lower()
+    if content_type not in ALLOWED_IMAGE_TYPES:
+        ext = os.path.splitext(image_file.name or '')[1].lower()
+        content_type = EXT_TO_MIME.get(ext, '')
+    if content_type not in ALLOWED_IMAGE_TYPES:
+        return None, None, Response(
+            {'message': 'Unsupported image format. Please upload JPG, PNG, or WebP.'},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    size = getattr(image_file, 'size', 0) or 0
+    if size > MAX_IMAGE_BYTES:
+        return None, None, Response(
+            {'message': 'Image exceeds the 5 MB limit.'},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    raw_bytes = image_file.read()
+    if len(raw_bytes) > MAX_IMAGE_BYTES:
+        return None, None, Response(
+            {'message': 'Image exceeds the 5 MB limit.'},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    payload = {
+        'mime_type': content_type,
+        'b64': base64.b64encode(raw_bytes).decode('ascii'),
+    }
+    return payload, image_file.name or 'photo.jpg', None
+
+
 @api_view(['POST'])
 @permission_classes([AllowAny])
+@parser_classes([MultiPartParser, FormParser, JSONParser])
 def assistant_chat(request):
-    """Handle conversational assistant queries via Gemini API with deterministic fallback."""
+    """Handle text or multimodal photo assistant queries via Gemini with fallback."""
+    image_payload, image_name, img_err = _extract_image_payload(request)
+    if img_err is not None:
+        return img_err
+
     message = str(request.data.get('message') or '').strip()
-    if not message:
-        return Response({'message': 'Message is required'}, status=status.HTTP_400_BAD_REQUEST)
+    if not message and not image_payload:
+        return Response({'message': 'Message or image is required'}, status=status.HTTP_400_BAD_REQUEST)
 
-    history = request.data.get('history') or []
-    client_context = request.data.get('context') or {}
+    effective_message = message or 'Analyze this civic issue photo and draft a complaint for me.'
+    history = _parse_json_field(request.data.get('history'), [])
+    client_context = _parse_json_field(request.data.get('context'), {})
+    if not isinstance(history, list):
+        history = []
+    if not isinstance(client_context, dict):
+        client_context = {}
+
     ctx = _get_user_context(request, client_context)
-
-    ticket_id = _extract_ticket_id(message)
+    ticket_id = _extract_ticket_id(effective_message)
     ticket_info = _lookup_ticket_summary(ticket_id) if ticket_id is not None else None
 
     try:
-        gemini_result = _call_gemini(message, history, ctx, ticket_info)
+        gemini_result = _call_gemini(
+            effective_message,
+            history,
+            ctx,
+            ticket_info,
+            image_payload=image_payload,
+        )
         if gemini_result is not None:
             return Response(gemini_result)
     except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, ValueError, KeyError, json.JSONDecodeError) as exc:
         logger.warning(f"Gemini assistant call failed, using fallback engine: {exc}")
 
-    return Response(_fallback_assistant_reply(message, ctx, ticket_info))
+    return Response(_fallback_assistant_reply(effective_message, ctx, ticket_info, image_name=image_name or ''))
 

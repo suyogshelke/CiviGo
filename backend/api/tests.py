@@ -104,6 +104,59 @@ class AssistantChatTests(TestCase):
         self.assertEqual(data['action']['payload']['priority'], 'CRITICAL')
         self.assertEqual(data['action']['payload']['ward'], 'Ward 4 — Erandwane')
 
+    def test_photo_only_fallback_creates_draft(self):
+        img = SimpleUploadedFile('garbage_overflow.jpg', b'\xff\xd8\xff\xe0fakejpg', content_type='image/jpeg')
+        res = self.client.post('/api/assistant/chat', {'image': img}, format='multipart')
+        self.assertEqual(res.status_code, 200)
+        data = res.json()
+        self.assertEqual(data['mode'], 'fallback')
+        self.assertEqual(data['action']['type'], 'FILL_COMPLAINT')
+        self.assertEqual(data['action']['payload']['category'], 'GARBAGE')
+
+    def test_unsupported_image_type_returns_400(self):
+        bad = SimpleUploadedFile('notes.txt', b'not an image', content_type='text/plain')
+        res = self.client.post('/api/assistant/chat', {'image': bad}, format='multipart')
+        self.assertEqual(res.status_code, 400)
+
+    @override_settings(GEMINI_API_KEY='fake-test-key', GEMINI_MODEL='gemini-3.5-flash-lite')
+    @patch('api.views.assistant.urllib.request.urlopen')
+    def test_multimodal_gemini_receives_inline_data(self, mock_urlopen):
+        mock_resp = MagicMock()
+        mock_resp.__enter__.return_value.read.return_value = json.dumps({
+            'candidates': [{
+                'content': {
+                    'parts': [{
+                        'text': json.dumps({
+                            'reply': 'I see a damaged road pothole in your photo and drafted the complaint.',
+                            'actionType': 'FILL_COMPLAINT',
+                            'title': 'Deep pothole on neighborhood street',
+                            'category': 'POTHOLE',
+                            'priority': 'HIGH',
+                            'description': 'Photo shows a deep asphalt pothole creating a hazard for vehicles and two-wheelers.',
+                            'ward': 'Ward 1 — Kothrud',
+                            'landmark': '',
+                            'pincode': '411038',
+                        }),
+                    }],
+                },
+            }],
+        }).encode('utf-8')
+        mock_urlopen.return_value = mock_resp
+
+        img = SimpleUploadedFile('site.webp', b'RIFFfakewebp', content_type='image/webp')
+        res = self.client.post(
+            '/api/assistant/chat',
+            {'message': 'Near Kothrud', 'image': img},
+            format='multipart',
+        )
+        self.assertEqual(res.status_code, 200)
+        req_arg = mock_urlopen.call_args[0][0]
+        sent_body = json.loads(req_arg.data.decode('utf-8'))
+        last_parts = sent_body['contents'][-1]['parts']
+        self.assertEqual(last_parts[1]['inlineData']['mimeType'], 'image/webp')
+        self.assertEqual(res.json()['mode'], 'gemini')
+        self.assertEqual(res.json()['action']['payload']['category'], 'POTHOLE')
+
 
 class ComplaintReliabilityTests(TestCase):
     def setUp(self):

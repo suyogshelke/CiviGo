@@ -12,7 +12,7 @@ export default function SubmitComplaint() {
   useDocumentTitle('Report an issue');
   const toast = useToast();
   const navigate = useNavigate();
-  const { draftComplaint, draftVersion, clearDraft, openSidebar } = useAssistant();
+  const { draftComplaint, draftFiles, draftVersion, clearDraft, openSidebar } = useAssistant();
   const [submitting, setSubmitting] = useState(false);
 
   const handleSubmit = async (form) => {
@@ -51,7 +51,10 @@ export default function SubmitComplaint() {
         >
           <div className="d-flex align-items-center gap-2 small text-white">
             <i className="bi bi-magic text-cyan" />
-            <span>Pre-filled by <strong>CiviGo AI</strong> — please verify the ward, landmark, and attach photo evidence before submitting.</span>
+            <span>
+              Pre-filled by <strong>CiviGo AI</strong>
+              {draftFiles.length > 0 ? ' (with your photo attached)' : ''} — please verify the ward and landmark before submitting.
+            </span>
           </div>
           <button type="button" className="btn btn-sm btn-outline-light" onClick={clearDraft}>
             Dismiss banner
@@ -81,6 +84,7 @@ export default function SubmitComplaint() {
           onSubmit={handleSubmit}
           submitting={submitting}
           initialValues={draftComplaint}
+          initialFiles={draftFiles}
           draftVersion={draftVersion}
         />
       </div>

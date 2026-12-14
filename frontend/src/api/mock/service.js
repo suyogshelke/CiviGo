@@ -504,9 +504,9 @@ async function citizenStats(citizenId) {
   };
 }
 
-async function assistantChat({ message, context }) {
+async function assistantChat({ message, context, imageName = '' }) {
   await delay(220);
-  return runAssistantFallback(message, context, { lookupMockDb: true });
+  return runAssistantFallback(message, context, { lookupMockDb: true, imageName });
 }
 
 export const mockService = {

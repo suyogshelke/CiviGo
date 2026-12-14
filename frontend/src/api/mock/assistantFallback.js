@@ -137,14 +137,14 @@ function buildDraft(message, context) {
  * Deterministic keyword-based assistant used in offline mock mode or when
  * the live API / LLM key is unavailable.
  */
-export function runAssistantFallback(message, context = {}, { lookupMockDb = false } = {}) {
+export function runAssistantFallback(message, context = {}, { lookupMockDb = false, imageName = '' } = {}) {
   const clean = String(message || '').trim();
   const lower = clean.toLowerCase();
   const role = context.role || 'PUBLIC';
   const routes = NAV_BY_ROLE[role] || NAV_BY_ROLE.PUBLIC;
 
   const ticketId = extractTicketId(clean);
-  if (ticketId) {
+  if (ticketId && !imageName) {
     if (lookupMockDb) {
       const found = getDb().complaints.find((c) => c.id === ticketId);
       if (found) {
@@ -174,7 +174,21 @@ export function runAssistantFallback(message, context = {}, { lookupMockDb = fal
     };
   }
 
-  const draft = buildDraft(clean, context);
+  const draftInput = `${clean} ${imageName}`.trim();
+  let draft = buildDraft(draftInput, context);
+  if (!draft && imageName) {
+    const ward = context?.userWard || '';
+    draft = {
+      title: `Civic issue reported with photo in ${ward || 'local ward'}`.slice(0, 120),
+      category: 'OTHER',
+      priority: 'MEDIUM',
+      description: `Citizen attached photo evidence (${imageName}). ${clean.length >= 20 ? clean : 'Please inspect the uploaded site photo and verify details.'}`.slice(0, 2000),
+      ward,
+      landmark: detectLandmark(clean),
+      pincode: context?.userPincode || '',
+    };
+  }
+
   if (draft) {
     const missing = [];
     if (!draft.ward) missing.push('ward');
@@ -182,9 +196,10 @@ export function runAssistantFallback(message, context = {}, { lookupMockDb = fal
     const missingHint = missing.length ? ` Please verify the ${missing.join(' and ')} on the form.` : '';
     const catLabel = CATEGORIES[draft.category]?.label || draft.category;
     const slaDays = PRIORITY_META[draft.priority]?.slaDays || 10;
+    const photoNote = imageName ? ' (with your photo attached)' : '';
 
     return {
-      reply: `I prepared a ${catLabel} complaint draft with ${draft.priority} priority (${slaDays}-day SLA target).${missingHint} Click Auto-Fill Complaint Form below to review and submit.`,
+      reply: `I prepared a ${catLabel} complaint draft${photoNote} with ${draft.priority} priority (${slaDays}-day SLA target).${missingHint} Click Auto-Fill Complaint Form below to review and submit.`,
       mode: 'fallback',
       action: { type: 'FILL_COMPLAINT', payload: draft },
     };
