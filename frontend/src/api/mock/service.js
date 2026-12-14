@@ -110,7 +110,8 @@ async function listComplaints(filters = {}) {
   let rows = db.complaints.map(withNames);
 
   if (filters.citizenId) rows = rows.filter((c) => c.citizenId === filters.citizenId);
-  if (filters.officerId) rows = rows.filter((c) => c.assignedOfficerId === filters.officerId);
+  const officerFilterId = filters.assignedOfficerId ?? filters.officerId;
+  if (officerFilterId) rows = rows.filter((c) => c.assignedOfficerId === Number(officerFilterId));
   if (filters.departmentId) rows = rows.filter((c) => c.departmentId === Number(filters.departmentId));
   if (filters.status) rows = rows.filter((c) => c.status === filters.status);
   if (filters.priority) rows = rows.filter((c) => c.priority === filters.priority);

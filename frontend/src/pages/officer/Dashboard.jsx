@@ -17,7 +17,7 @@ export default function OfficerDashboard() {
   useDocumentTitle('Dashboard');
   const { user } = useAuth();
   const { data: stats, loading: statsLoading } = useApi(() => api.analytics.officer(), []);
-  const { data: complaints, loading } = useApi(() => api.complaints.list({ officerId: user.id }), [user.id]);
+  const { data: complaints, loading } = useApi(() => api.complaints.list({ assignedOfficerId: user.id }), [user.id]);
   const navigate = useNavigate();
 
   // Queue = active work, ordered by priority weight then age (SLA pressure).

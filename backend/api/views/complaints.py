@@ -12,6 +12,7 @@ from rest_framework.response import Response
 from api.models import Complaint, Attachment, ComplaintUpdate, Feedback, User, Department
 from api.serializers import ComplaintSerializer, FeedbackSerializer
 from api.db_utils import reset_db_sequences
+from api.storage import save_complaint_attachment
 
 CATEGORY_DEPT_CODE = {
     'POTHOLE': 'PWD',
@@ -35,6 +36,8 @@ def complaints(request):
 
         if request.user.role == 'CITIZEN':
             qs = qs.filter(citizen=request.user)
+        elif request.user.role == 'OFFICER':
+            qs = qs.filter(assigned_officer=request.user)
 
         # Filters
         status_filter = request.query_params.get('status')
@@ -53,7 +56,11 @@ def complaints(request):
         if dept_id:
             qs = qs.filter(department_id=dept_id)
 
-        officer_id = request.query_params.get('assignedOfficerId')
+        citizen_id = request.query_params.get('citizenId')
+        if citizen_id and request.user.role == 'ADMIN':
+            qs = qs.filter(citizen_id=citizen_id)
+
+        officer_id = request.query_params.get('assignedOfficerId') or request.query_params.get('officerId')
         if officer_id:
             qs = qs.filter(assigned_officer_id=officer_id)
 
@@ -129,14 +136,13 @@ def complaints(request):
         # Handle uploaded attachments
         files = request.FILES.getlist('files')
         for f in files:
-            saved_path = default_storage.save(os.path.join('uploads', f.name), f)
-            filename = os.path.basename(saved_path)
+            filename, file_url = save_complaint_attachment(f)
             Attachment.objects.create(
                 complaint=c,
                 file_name=filename,
                 content_type=getattr(f, 'content_type', 'image/jpeg'),
                 size=getattr(f, 'size', 0),
-                url=f'/api/files/{filename}'
+                url=file_url
             )
 
         return Response(ComplaintSerializer(c).data, status=status.HTTP_201_CREATED)
@@ -187,14 +193,13 @@ def update_complaint_status(request, pk):
     # Handle resolution file attachments
     files = request.FILES.getlist('files')
     for f in files:
-        saved_path = default_storage.save(os.path.join('uploads', f.name), f)
-        filename = os.path.basename(saved_path)
+        filename, file_url = save_complaint_attachment(f)
         Attachment.objects.create(
             complaint=c,
             file_name=filename,
             content_type=getattr(f, 'content_type', 'image/jpeg'),
             size=getattr(f, 'size', 0),
-            url=f'/api/files/{filename}',
+            url=file_url,
             resolution='RESOLUTION'
         )
 

@@ -5,7 +5,7 @@
  * renders a fixed stack of Bootstrap toasts in the corner of the screen.
  */
 
-import { createContext, useContext, useState, useCallback, useMemo } from 'react';
+import { createContext, useContext, useState, useCallback, useEffect, useMemo, useRef } from 'react';
 
 const ToastContext = createContext(null);
 
@@ -13,8 +13,10 @@ let counter = 0;
 
 export function ToastProvider({ children }) {
   const [toasts, setToasts] = useState([]);
+  const wakingToastIdRef = useRef(null);
 
   const remove = useCallback((id) => {
+    if (wakingToastIdRef.current === id) wakingToastIdRef.current = null;
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
@@ -27,6 +29,25 @@ export function ToastProvider({ children }) {
     },
     [remove],
   );
+
+  useEffect(() => {
+    const onWaking = (event) => {
+      const active = Boolean(event?.detail?.active);
+      if (active && wakingToastIdRef.current == null) {
+        wakingToastIdRef.current = push(
+          'Waking server… Free-tier startup can take up to 50 seconds.',
+          'info',
+          0,
+        );
+      } else if (!active && wakingToastIdRef.current != null) {
+        const id = wakingToastIdRef.current;
+        wakingToastIdRef.current = null;
+        remove(id);
+      }
+    };
+    window.addEventListener('civigo:waking-server', onWaking);
+    return () => window.removeEventListener('civigo:waking-server', onWaking);
+  }, [push, remove]);
 
   const toast = useMemo(
     () => ({

@@ -17,7 +17,7 @@ export default function AssignedComplaints() {
   const { user } = useAuth();
   const navigate = useNavigate();
   const [filters, setFilters] = useState({});
-  const { data, loading } = useApi(() => api.complaints.list({ officerId: user.id }), [user.id]);
+  const { data, loading } = useApi(() => api.complaints.list({ assignedOfficerId: user.id }), [user.id]);
 
   const rows = useMemo(() => {
     let r = data || [];

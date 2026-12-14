@@ -1,5 +1,8 @@
 import json
+import os
+import tempfile
 from unittest.mock import MagicMock, patch
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase, override_settings
 from rest_framework.test import APIClient
 from api.models import Complaint, Department, User
@@ -100,3 +103,102 @@ class AssistantChatTests(TestCase):
         self.assertEqual(data['action']['payload']['category'], 'WATER_LEAKAGE')
         self.assertEqual(data['action']['payload']['priority'], 'CRITICAL')
         self.assertEqual(data['action']['payload']['ward'], 'Ward 4 — Erandwane')
+
+
+class ComplaintReliabilityTests(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+        self.dept = Department.objects.create(name='Public Works', code='PWD')
+        self.admin = User.objects.create_user(
+            email='admin@test.in', password='Password123', full_name='Admin', role='ADMIN'
+        )
+        self.officer_a = User.objects.create_user(
+            email='offa@test.in', password='Password123', full_name='Officer A', role='OFFICER', department=self.dept
+        )
+        self.officer_b = User.objects.create_user(
+            email='offb@test.in', password='Password123', full_name='Officer B', role='OFFICER', department=self.dept
+        )
+        self.citizen = User.objects.create_user(
+            email='cit@test.in', password='Password123', full_name='Citizen', role='CITIZEN'
+        )
+        self.c_a = Complaint.objects.create(
+            title='Assigned to Officer A', description='Details for complaint A.', category='POTHOLE',
+            ward='Ward 1 — Kothrud', citizen=self.citizen, assigned_officer=self.officer_a, department=self.dept
+        )
+        self.c_b = Complaint.objects.create(
+            title='Assigned to Officer B', description='Details for complaint B.', category='POTHOLE',
+            ward='Ward 1 — Kothrud', citizen=self.citizen, assigned_officer=self.officer_b, department=self.dept
+        )
+
+    def test_officer_list_is_scoped_to_assigned_officer(self):
+        self.client.force_authenticate(user=self.officer_a)
+        res = self.client.get('/api/complaints')
+        self.assertEqual(res.status_code, 200)
+        ids = [item['id'] for item in res.json()]
+        self.assertEqual(ids, [self.c_a.id])
+
+    def test_admin_supports_both_assignedOfficerId_and_officerId(self):
+        self.client.force_authenticate(user=self.admin)
+        res1 = self.client.get('/api/complaints', {'assignedOfficerId': self.officer_b.id})
+        res2 = self.client.get('/api/complaints', {'officerId': self.officer_b.id})
+        self.assertEqual([c['id'] for c in res1.json()], [self.c_b.id])
+        self.assertEqual([c['id'] for c in res2.json()], [self.c_b.id])
+
+    def test_local_attachment_upload_path_serves_cleanly(self):
+        with tempfile.TemporaryDirectory() as tmp_media:
+            with override_settings(MEDIA_ROOT=tmp_media):
+                self.client.force_authenticate(user=self.citizen)
+                img = SimpleUploadedFile('evidence.png', b'\x89PNG\r\n\x1a\nfakepng', content_type='image/png')
+                res = self.client.post('/api/complaints', {
+                    'title': 'Broken curb near gate',
+                    'description': 'Concrete curb damaged near main gate entrance.',
+                    'category': 'POTHOLE',
+                    'ward': 'Ward 1 — Kothrud',
+                    'files': img,
+                }, format='multipart')
+                self.assertEqual(res.status_code, 201)
+                attachments = res.json()['attachments']
+                self.assertEqual(len(attachments), 1)
+                att_url = attachments[0]['url']
+                self.assertTrue(att_url.startswith('/api/files/'))
+                self.assertTrue(os.path.isfile(os.path.join(tmp_media, attachments[0]['fileName'])))
+                dl = self.client.get(att_url)
+                self.assertEqual(dl.status_code, 200)
+                self.assertTrue(b''.join(dl.streaming_content))
+                dl.close()
+
+    def test_legacy_nested_uploads_fallback_serves_file(self):
+        with tempfile.TemporaryDirectory() as tmp_media:
+            legacy_dir = os.path.join(tmp_media, 'uploads')
+            os.makedirs(legacy_dir, exist_ok=True)
+            with open(os.path.join(legacy_dir, 'legacy.webp'), 'wb') as fh:
+                fh.write(b'RIFFfakewebp')
+            with override_settings(MEDIA_ROOT=tmp_media):
+                dl = self.client.get('/api/files/legacy.webp')
+                self.assertEqual(dl.status_code, 200)
+                self.assertEqual(b''.join(dl.streaming_content), b'RIFFfakewebp')
+                dl.close()
+
+    @patch.dict(os.environ, {'CLOUDINARY_URL': 'cloudinary://12345:secretkey@mycloud'}, clear=False)
+    @patch('api.storage.urllib.request.urlopen')
+    def test_cloudinary_upload_returns_secure_url(self, mock_urlopen):
+        mock_resp = MagicMock()
+        mock_resp.__enter__.return_value.read.return_value = json.dumps({
+            'secure_url': 'https://res.cloudinary.com/mycloud/image/upload/v1/civigo/evidence.png'
+        }).encode('utf-8')
+        mock_urlopen.return_value = mock_resp
+
+        self.client.force_authenticate(user=self.citizen)
+        img = SimpleUploadedFile('evidence.png', b'pngdata', content_type='image/png')
+        res = self.client.post('/api/complaints', {
+            'title': 'Cloud upload complaint test',
+            'description': 'Testing Cloudinary attachment upload persistence.',
+            'category': 'GARBAGE',
+            'ward': 'Ward 2 — Karve Nagar',
+            'files': img,
+        }, format='multipart')
+        self.assertEqual(res.status_code, 201)
+        self.assertEqual(
+            res.json()['attachments'][0]['url'],
+            'https://res.cloudinary.com/mycloud/image/upload/v1/civigo/evidence.png',
+        )
