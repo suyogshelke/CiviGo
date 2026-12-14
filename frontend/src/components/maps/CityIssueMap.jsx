@@ -191,8 +191,15 @@ export default function CityIssueMap({ complaints = [], onOpenComplaint, height 
     const group = L.layerGroup().addTo(map);
     mapRef.current = map;
     layerGroupRef.current = group;
+    const resizeTimer = window.setTimeout(() => map.invalidateSize(), 150);
+    const observer = typeof ResizeObserver !== 'undefined'
+      ? new ResizeObserver(() => map.invalidateSize())
+      : null;
+    if (observer) observer.observe(el);
 
     return () => {
+      window.clearTimeout(resizeTimer);
+      observer?.disconnect();
       map.remove();
       mapRef.current = null;
       layerGroupRef.current = null;

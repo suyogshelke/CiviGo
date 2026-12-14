@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { CATEGORIES, CATEGORY_KEYS, PRIORITY, PRIORITY_META, WARDS } from '../../utils/constants';
 import { validateComplaint, hasErrors } from '../../utils/validators';
+import { useToast } from '../../context/ToastContext';
 import ImageUploader from './ImageUploader';
 import NearbyDuplicatesPanel from './NearbyDuplicatesPanel';
 import GeoPinPicker from '../maps/GeoPinPicker';
@@ -12,10 +13,13 @@ const EMPTY = {
 
 /** The citizen complaint submission form, with live validation and AI prefill support. */
 export default function ComplaintForm({ onSubmit, submitting, initialValues = null, initialFiles = [], draftVersion = 0 }) {
+  const toast = useToast();
   const [form, setForm] = useState(() => (initialValues ? { ...EMPTY, ...initialValues } : EMPTY));
   const [files, setFiles] = useState(() => (initialFiles?.length ? initialFiles : []));
   const [errors, setErrors] = useState({});
   const [locating, setLocating] = useState(false);
+  const [geoNotice, setGeoNotice] = useState(null);
+  const mapSectionRef = useRef(null);
 
   useEffect(() => {
     if (!initialValues || draftVersion === 0) return;
@@ -36,12 +40,37 @@ export default function ComplaintForm({ onSubmit, submitting, initialValues = nu
   const routedDept = form.category ? CATEGORIES[form.category].department : null;
 
   const useMyLocation = () => {
-    if (!navigator.geolocation) return;
+    setGeoNotice(null);
+    const focusMap = () => mapSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+
+    if (!navigator.geolocation) {
+      const msg = 'Browser geolocation is not supported here — click directly on the map below to drop your pin.';
+      setGeoNotice(msg);
+      toast.warning(msg);
+      focusMap();
+      return;
+    }
+
     setLocating(true);
     navigator.geolocation.getCurrentPosition(
-      (pos) => { set({ latitude: pos.coords.latitude, longitude: pos.coords.longitude }); setLocating(false); },
-      () => setLocating(false),
-      { timeout: 8000 },
+      (pos) => {
+        set({ latitude: pos.coords.latitude, longitude: pos.coords.longitude });
+        setLocating(false);
+        setGeoNotice(null);
+        toast.success('Location acquired and pinned on the map.');
+        focusMap();
+      },
+      (err) => {
+        setLocating(false);
+        const reason = err?.code === 1
+          ? 'Location permission was blocked in your browser.'
+          : 'Your PC/browser could not determine GPS coordinates.';
+        const msg = `${reason} Click anywhere on the map below to drop a pin manually.`;
+        setGeoNotice(msg);
+        toast.warning(msg);
+        focusMap();
+      },
+      { enableHighAccuracy: false, timeout: 10000, maximumAge: 60000 },
     );
   };
 
@@ -129,7 +158,7 @@ export default function ComplaintForm({ onSubmit, submitting, initialValues = nu
           <div className="invalid-feedback">{errors.pincode}</div>
         </div>
 
-        <div className="col-12">
+        <div className="col-12" ref={mapSectionRef}>
           <div className="d-flex align-items-center gap-2 flex-wrap mb-2">
             <button
               type="button"
@@ -138,20 +167,40 @@ export default function ComplaintForm({ onSubmit, submitting, initialValues = nu
               disabled={locating}
             >
               {locating ? <span className="spinner-border spinner-border-sm me-1" /> : <i className="bi bi-geo-alt text-cyan" />}
-              <span>Acquire Current Geo-Coordinates</span>
+              <span>{locating ? 'Locating…' : 'Acquire Current Geo-Coordinates'}</span>
             </button>
             {form.latitude != null && form.longitude != null && (
-              <span className="badge badge-glow d-inline-flex align-items-center gap-1">
-                <i className="bi bi-pin-map text-cyan" />
-                <span>{Number(form.latitude).toFixed(4)}, {Number(form.longitude).toFixed(4)}</span>
-              </span>
+              <>
+                <span className="badge badge-glow d-inline-flex align-items-center gap-1">
+                  <i className="bi bi-pin-map text-cyan" />
+                  <span>{Number(form.latitude).toFixed(4)}, {Number(form.longitude).toFixed(4)}</span>
+                </span>
+                <a
+                  href={`https://www.openstreetmap.org/?mlat=${form.latitude}&mlon=${form.longitude}#map=17/${form.latitude}/${form.longitude}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="btn btn-sm btn-outline-primary py-0 px-2"
+                  style={{ fontSize: '0.75rem' }}
+                >
+                  <i className="bi bi-box-arrow-up-right me-1" />Open in OpenStreetMap
+                </a>
+              </>
             )}
           </div>
+          {geoNotice && (
+            <div className="alert alert-warning py-2 px-3 small mb-2 d-flex align-items-center gap-2">
+              <i className="bi bi-info-circle-fill flex-shrink-0" />
+              <span>{geoNotice}</span>
+            </div>
+          )}
           <GeoPinPicker
             latitude={form.latitude}
             longitude={form.longitude}
             ward={form.ward}
-            onChange={({ latitude, longitude }) => set({ latitude, longitude })}
+            onChange={({ latitude, longitude }) => {
+              setGeoNotice(null);
+              set({ latitude, longitude });
+            }}
             onClear={() => set({ latitude: null, longitude: null })}
           />
         </div>

@@ -51,8 +51,15 @@ export default function GeoPinPicker({ latitude, longitude, ward, onChange, onCl
     });
 
     mapRef.current = map;
+    const resizeTimer = window.setTimeout(() => map.invalidateSize(), 150);
+    const observer = typeof ResizeObserver !== 'undefined'
+      ? new ResizeObserver(() => map.invalidateSize())
+      : null;
+    if (observer) observer.observe(el);
 
     return () => {
+      window.clearTimeout(resizeTimer);
+      observer?.disconnect();
       map.remove();
       mapRef.current = null;
       markerRef.current = null;
