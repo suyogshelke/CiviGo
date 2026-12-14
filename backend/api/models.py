@@ -149,3 +149,15 @@ class ComplaintUpvote(models.Model):
 
     def __str__(self):
         return f"Upvote({self.user_id} -> {self.complaint_id})"
+
+
+class NotificationRead(models.Model):
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='read_notifications')
+    notification_key = models.CharField(max_length=120)
+    read_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        unique_together = ('user', 'notification_key')
+
+    def __str__(self):
+        return f"NotifRead({self.user_id}: {self.notification_key})"

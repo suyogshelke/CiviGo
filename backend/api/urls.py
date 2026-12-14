@@ -30,4 +30,7 @@ urlpatterns = [
     path('analytics/citizen', views.analytics_citizen),
 
     path('assistant/chat', views.assistant_chat),
+
+    path('notifications', views.notifications_list),
+    path('notifications/read', views.notifications_mark_read),
 ]

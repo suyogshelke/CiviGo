@@ -24,6 +24,7 @@ from .analytics import (
     analytics_citizen,
 )
 from .assistant import assistant_chat
+from .notifications import notifications_list, notifications_mark_read
 
 __all__ = [
     'login',
@@ -49,4 +50,6 @@ __all__ = [
     'analytics_officer',
     'analytics_citizen',
     'assistant_chat',
+    'notifications_list',
+    'notifications_mark_read',
 ]

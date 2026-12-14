@@ -6,6 +6,7 @@ import { APP_NAME, ROLE_LABELS, ROLE_HOME } from '../../utils/constants';
 import { initials } from '../../utils/formatters';
 import BrandMark from './BrandMark';
 import ThemeToggle from '../common/ThemeToggle';
+import NotificationBell from './NotificationBell';
 
 export default function Navbar({ onToggleSidebar, showToggle }) {
   const { user, logout, isAuthenticated } = useAuth();
@@ -61,6 +62,7 @@ export default function Navbar({ onToggleSidebar, showToggle }) {
             <span className="d-none d-md-inline">AI Assist</span>
           </button>
           <ThemeToggle />
+          <NotificationBell />
           {isAuthenticated ? (
 
             <div className="position-relative">

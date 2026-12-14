@@ -1,5 +1,5 @@
 from django.contrib import admin
-from .models import User, Department, Complaint, ComplaintUpdate, Feedback, Attachment, ComplaintUpvote
+from .models import User, Department, Complaint, ComplaintUpdate, Feedback, Attachment, ComplaintUpvote, NotificationRead
 
 @admin.register(User)
 class UserAdmin(admin.ModelAdmin):
@@ -54,3 +54,9 @@ class AttachmentAdmin(admin.ModelAdmin):
 class ComplaintUpvoteAdmin(admin.ModelAdmin):
     list_display = ('complaint', 'user', 'created_at')
     search_fields = ('complaint__title', 'user__email')
+
+
+@admin.register(NotificationRead)
+class NotificationReadAdmin(admin.ModelAdmin):
+    list_display = ('user', 'notification_key', 'read_at')
+    search_fields = ('user__email', 'notification_key')

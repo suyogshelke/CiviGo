@@ -9,9 +9,9 @@
 import { getDb, persist, nextId, resetDb } from './db';
 import { delay, MockApiError, signFakeToken, sanitiseUser, fileToDataUrl } from './helpers';
 import {
-  STATUS, ROLES, CATEGORIES, PRIORITY, PRIORITY_META, UPVOTE_THRESHOLDS, canTransition, isOpenStatus,
+  STATUS, STATUS_META, ROLES, CATEGORIES, PRIORITY, PRIORITY_META, UPVOTE_THRESHOLDS, canTransition, isOpenStatus,
 } from '../../utils/constants';
-import { daysBetween } from '../../utils/formatters';
+import { daysBetween, formatTicket } from '../../utils/formatters';
 import { getCurrentUser } from '../../auth/session';
 import { runAssistantFallback } from './assistantFallback';
 
@@ -621,6 +621,107 @@ async function toggleUpvote(actor, id) {
   return { ...withNames(complaint, actor.id), upvoted, escalated };
 }
 
+function buildMockNotifications(actor) {
+  if (!actor) return { items: [], unreadCount: 0 };
+  const db = getDb();
+  const readSet = new Set((db.notificationReads || []).filter((r) => r.userId === actor.id).map((r) => r.key));
+  const warnWindow = { LOW: 4, MEDIUM: 3, HIGH: 2, CRITICAL: 1 };
+  const now = Date.now();
+  const items = [];
+
+  if (actor.role === ROLES.CITIZEN) {
+    const mineIds = new Set(db.complaints.filter((c) => c.citizenId === actor.id).map((c) => c.id));
+    db.complaintUpdates
+      .filter((u) => mineIds.has(u.complaintId) && !(u.byUserId === actor.id && u.byRole === ROLES.CITIZEN))
+      .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))
+      .slice(0, 20)
+      .forEach((u) => {
+        const c = db.complaints.find((x) => x.id === u.complaintId);
+        if (!c) return;
+        const ref = formatTicket(c.id, c.createdAt);
+        const key = `update:${u.id}`;
+        const isEsc = u.byRole === 'SYSTEM';
+        const label = STATUS_META[u.toStatus]?.label || u.toStatus;
+        items.push({
+          key,
+          type: isEsc ? 'ESCALATION' : 'STATUS_UPDATE',
+          severity: isEsc ? 'warning' : ([STATUS.RESOLVED, STATUS.CLOSED].includes(u.toStatus) ? 'success' : (u.toStatus === STATUS.REJECTED ? 'danger' : 'info')),
+          title: isEsc ? `Priority Escalated · ${ref}` : `${ref} → ${label}`,
+          message: `${c.title} — ${u.remark || 'Updated by municipal team.'}`.slice(0, 180),
+          complaintId: c.id,
+          link: `/citizen/complaints/${c.id}`,
+          createdAt: u.createdAt,
+          read: readSet.has(key),
+        });
+      });
+  } else if (actor.role === ROLES.OFFICER || actor.role === ROLES.ADMIN) {
+    const scope = db.complaints.filter((c) => isOpenStatus(c.status) && (actor.role === ROLES.ADMIN || c.assignedOfficerId === actor.id));
+    scope.forEach((c) => {
+      const sla = PRIORITY_META[c.priority]?.slaDays || 10;
+      const age = Math.max(0, (now - new Date(c.createdAt).getTime()) / 86400000);
+      const rem = sla - age;
+      const ref = formatTicket(c.id, c.createdAt);
+      const prefix = actor.role === ROLES.ADMIN ? 'admin' : 'officer';
+      if (age > sla) {
+        const overdueD = Math.max(1, Math.ceil(age - sla));
+        const key = `${prefix}_breach:${c.id}`;
+        items.push({
+          key,
+          type: 'SLA_BREACH',
+          severity: 'danger',
+          title: `${actor.role === ROLES.ADMIN ? 'Overdue Ticket' : 'SLA Overdue'} · ${ref}`,
+          message: `${c.title} overdue by ${overdueD}d (${c.priority} target: ${sla}d).`,
+          complaintId: c.id,
+          link: `/${actor.role.toLowerCase()}/complaints/${c.id}`,
+          createdAt: c.updatedAt || c.createdAt,
+          read: readSet.has(key),
+        });
+      } else if (rem <= (warnWindow[c.priority] || 2) && (actor.role === ROLES.OFFICER || ['CRITICAL', 'HIGH'].includes(c.priority))) {
+        const key = `${prefix}_warn:${c.id}`;
+        items.push({
+          key,
+          type: 'SLA_WARNING',
+          severity: 'warning',
+          title: `Approaching SLA · ${ref}`,
+          message: `${c.title} has ~${Math.max(1, Math.ceil(rem))}d left (${c.priority}).`,
+          complaintId: c.id,
+          link: `/${actor.role.toLowerCase()}/complaints/${c.id}`,
+          createdAt: c.updatedAt || c.createdAt,
+          read: readSet.has(key),
+        });
+      }
+    });
+  }
+
+  return { items: items.slice(0, 25), unreadCount: items.slice(0, 25).filter((i) => !i.read).length };
+}
+
+async function listNotifications(actor) {
+  await delay(100);
+  return buildMockNotifications(actor);
+}
+
+async function markNotificationsRead(actor, { key, keys = [], all = false } = {}) {
+  await delay(80);
+  if (!actor) return { items: [], unreadCount: 0 };
+  const db = getDb();
+  db.notificationReads = db.notificationReads || [];
+  let toMark = [];
+  if (all) {
+    toMark = buildMockNotifications(actor).items.filter((i) => !i.read).map((i) => i.key);
+  } else {
+    if (key) toMark.push(key);
+    if (Array.isArray(keys)) toMark.push(...keys);
+  }
+  toMark.forEach((k) => {
+    if (!db.notificationReads.some((r) => r.userId === actor.id && r.key === k)) {
+      db.notificationReads.push({ userId: actor.id, key: k });
+    }
+  });
+  persist();
+  return buildMockNotifications(actor);
+}
+
 export const mockService = {
   login, register, me, updateProfile, changePassword,
   listComplaints, listCommunityComplaints, nearbyComplaints, toggleUpvote,
@@ -630,5 +731,6 @@ export const mockService = {
   listUsers, saveOfficer, toggleUserActive,
   analytics, officerStats, citizenStats,
   assistantChat,
+  listNotifications, markNotificationsRead,
   resetDb,
 };

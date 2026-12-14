@@ -1400,3 +1400,74 @@ body.theme-light {
   border-color: rgba(2, 132, 199, 0.25);
 }
 
+/* ==========================================================================
+   Notification Center Bell & Popover
+   ========================================================================== */
+
+.cp-notif-badge {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--cp-crimson);
+  color: #FFFFFF;
+  font-size: 0.65rem;
+  font-weight: 700;
+  line-height: 18px;
+  text-align: center;
+  box-shadow: 0 0 10px rgba(239, 68, 68, 0.55);
+}
+
+.cp-notif-menu {
+  width: min(370px, calc(100vw - 24px));
+  z-index: 1085;
+  overflow: hidden;
+}
+
+.cp-notif-list {
+  max-height: 380px;
+}
+
+.cp-notif-item {
+  background: transparent;
+  border-color: var(--cp-border) !important;
+  transition: background-color 0.15s ease;
+  cursor: pointer;
+}
+
+.cp-notif-item.unread {
+  background: rgba(56, 189, 248, 0.06);
+}
+
+.cp-notif-item:hover {
+  background: rgba(56, 189, 248, 0.11);
+}
+
+.cp-notif-icon {
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  display: grid;
+  place-items: center;
+  font-size: 0.9rem;
+}
+
+.cp-notif-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--cp-cyan);
+  box-shadow: 0 0 8px rgba(0, 242, 254, 0.7);
+}
+
+[data-theme="light"] .cp-notif-item.unread {
+  background: rgba(2, 132, 199, 0.06);
+}
+
+[data-theme="light"] .cp-notif-item:hover {
+  background: #f1f5f9;
+}
+

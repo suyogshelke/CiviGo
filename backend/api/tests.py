@@ -1,11 +1,13 @@
+from datetime import timedelta
 import json
 import os
 import tempfile
 from unittest.mock import MagicMock, patch
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase, override_settings
+from django.utils import timezone
 from rest_framework.test import APIClient
-from api.models import Complaint, ComplaintUpvote, Department, User
+from api.models import Complaint, ComplaintUpdate, ComplaintUpvote, Department, User
 
 
 @override_settings(GEMINI_API_KEY='')
@@ -370,3 +372,75 @@ class NearbyAndUpvoteTests(TestCase):
         res = self.client.get('/api/complaints', {'community': 'true', 'ward': 'Ward 1 — Kothrud'})
         self.assertEqual(res.status_code, 200)
         self.assertEqual([c['id'] for c in res.json()], [self.open_near.id])
+
+
+class NotificationTests(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+        self.dept = Department.objects.create(name='Electricity', code='ELE')
+        self.admin = User.objects.create_user(
+            email='adm_n@test.in', password='Password123', full_name='Admin', role='ADMIN'
+        )
+        self.officer = User.objects.create_user(
+            email='off_n@test.in', password='Password123', full_name='Officer', role='OFFICER', department=self.dept
+        )
+        self.citizen = User.objects.create_user(
+            email='cit_n@test.in', password='Password123', full_name='Citizen', role='CITIZEN'
+        )
+
+        now = timezone.now()
+        self.approaching = Complaint.objects.create(
+            title='Sparking feeder box', description='Needs quick inspection.', category='ELECTRICITY',
+            status='IN_PROGRESS', priority='CRITICAL', ward='Ward 1 — Kothrud',
+            citizen=self.citizen, assigned_officer=self.officer, department=self.dept
+        )
+        Complaint.objects.filter(pk=self.approaching.id).update(created_at=now - timedelta(days=1.5))
+
+        self.overdue = Complaint.objects.create(
+            title='Blackout on lane 4', description='Power out for days.', category='ELECTRICITY',
+            status='ASSIGNED', priority='HIGH', ward='Ward 2 — Karve Nagar',
+            citizen=self.citizen, assigned_officer=self.officer, department=self.dept
+        )
+        Complaint.objects.filter(pk=self.overdue.id).update(created_at=now - timedelta(days=7))
+
+        ComplaintUpdate.objects.create(
+            complaint=self.approaching, from_status='SUBMITTED', to_status='SUBMITTED',
+            remark='Complaint submitted by citizen.', by_user_id=self.citizen.id,
+            by_name=self.citizen.full_name, by_role='CITIZEN'
+        )
+        ComplaintUpdate.objects.create(
+            complaint=self.approaching, from_status='ASSIGNED', to_status='IN_PROGRESS',
+            remark='Officer inspecting feeder box.', by_user_id=self.officer.id,
+            by_name=self.officer.full_name, by_role='OFFICER'
+        )
+
+    def test_citizen_receives_status_updates_and_can_mark_read(self):
+        self.client.force_authenticate(user=self.citizen)
+        res = self.client.get('/api/notifications')
+        self.assertEqual(res.status_code, 200)
+        data = res.json()
+        self.assertEqual(data['unreadCount'], 1)
+        self.assertEqual(data['items'][0]['type'], 'STATUS_UPDATE')
+
+        res_read = self.client.post('/api/notifications/read', {'key': data['items'][0]['key']}, format='json')
+        self.assertEqual(res_read.status_code, 200)
+        self.assertEqual(res_read.json()['unreadCount'], 0)
+
+    def test_officer_receives_sla_warning_and_breach_alerts(self):
+        self.client.force_authenticate(user=self.officer)
+        res = self.client.get('/api/notifications')
+        self.assertEqual(res.status_code, 200)
+        types = {item['complaintId']: item['type'] for item in res.json()['items']}
+        self.assertEqual(types.get(self.overdue.id), 'SLA_BREACH')
+        self.assertEqual(types.get(self.approaching.id), 'SLA_WARNING')
+
+    def test_admin_flags_overdue_tickets_and_mark_all_read(self):
+        self.client.force_authenticate(user=self.admin)
+        res = self.client.get('/api/notifications')
+        self.assertEqual(res.status_code, 200)
+        items = res.json()['items']
+        self.assertTrue(any(i['complaintId'] == self.overdue.id and i['type'] == 'SLA_BREACH' for i in items))
+
+        res_all = self.client.post('/api/notifications/read', {'all': True}, format='json')
+        self.assertEqual(res_all.status_code, 200)
+        self.assertEqual(res_all.json()['unreadCount'], 0)
