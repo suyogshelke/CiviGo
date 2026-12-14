@@ -1,6 +1,7 @@
 import { Link, useNavigate } from 'react-router-dom';
 import { useState, useRef, useEffect } from 'react';
 import { useAuth } from '../../auth/AuthContext';
+import { useAssistant } from '../../context/AssistantContext';
 import { APP_NAME, ROLE_LABELS, ROLE_HOME } from '../../utils/constants';
 import { initials } from '../../utils/formatters';
 import BrandMark from './BrandMark';
@@ -8,6 +9,7 @@ import ThemeToggle from '../common/ThemeToggle';
 
 export default function Navbar({ onToggleSidebar, showToggle }) {
   const { user, logout, isAuthenticated } = useAuth();
+  const { toggleSidebar } = useAssistant();
   const navigate = useNavigate();
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef(null);
@@ -49,6 +51,15 @@ export default function Navbar({ onToggleSidebar, showToggle }) {
         </div>
 
         <div className="d-flex align-items-center gap-2" ref={menuRef}>
+          <button
+            type="button"
+            className="btn btn-outline-primary btn-sm"
+            onClick={toggleSidebar}
+            title="Open CiviGo AI Assistant"
+          >
+            <i className="bi bi-stars" />
+            <span className="d-none d-md-inline">AI Assist</span>
+          </button>
           <ThemeToggle />
           {isAuthenticated ? (
 

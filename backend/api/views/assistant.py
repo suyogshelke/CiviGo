@@ -1,0 +1,499 @@
+import json
+import logging
+import re
+import urllib.error
+import urllib.request
+from django.conf import settings
+from rest_framework import status
+from rest_framework.decorators import api_view, permission_classes
+from rest_framework.permissions import AllowAny
+from rest_framework.response import Response
+
+from api.models import Complaint
+from api.serializers import CATEGORY_LABELS
+
+logger = logging.getLogger(__name__)
+
+VALID_CATEGORIES = list(CATEGORY_LABELS.keys()) + ['ENCROACHMENT']
+VALID_PRIORITIES = ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL']
+PRIORITY_SLA_DAYS = {'LOW': 15, 'MEDIUM': 10, 'HIGH': 5, 'CRITICAL': 2}
+OPEN_STATUSES = ['SUBMITTED', 'UNDER_REVIEW', 'ASSIGNED', 'IN_PROGRESS']
+
+DEFAULT_WARDS = [
+    'Ward 1 — Kothrud',
+    'Ward 2 — Karve Nagar',
+    'Ward 3 — Warje',
+    'Ward 4 — Erandwane',
+    'Ward 5 — Shivajinagar',
+    'Ward 6 — Kondhwa',
+    'Ward 7 — Hadapsar',
+    'Ward 8 — Aundh',
+]
+
+CATEGORY_KEYWORDS = [
+    ('WATER_LEAKAGE', ['water leak', 'pipe burst', 'burst pipe', 'leaking pipe', 'pipeline', 'water waste']),
+    ('WATER_SUPPLY', ['no water', 'water supply', 'low water', 'water shortage', 'tap dry']),
+    ('POTHOLE', ['pothole', 'road damage', 'broken road', 'crater', 'asphalt', 'pavement']),
+    ('GARBAGE', ['garbage', 'trash', 'waste', 'dump', 'litter', 'rubbish', 'dustbin', 'bin overflowing']),
+    ('DRAINAGE', ['drainage', 'sewage', 'sewer', 'waterlogging', 'clogged drain', 'gutter', 'manhole']),
+    ('STREETLIGHT', ['streetlight', 'street light', 'lamp post', 'dark lane', 'bulb out']),
+    ('ELECTRICITY', ['electricity', 'power cut', 'power outage', 'blackout', 'transformer', 'wire', 'voltage']),
+    ('TRAFFIC', ['traffic', 'signal', 'red light', 'junction', 'congestion']),
+    ('ENCROACHMENT', ['encroachment', 'illegal stall', 'footpath blocked', 'illegal construction']),
+    ('STRAY_ANIMALS', ['stray dog', 'stray animal', 'dogs', 'cattle', 'menace']),
+    ('NOISE', ['noise', 'loudspeaker', 'construction noise', 'sound pollution']),
+]
+
+WARD_KEYWORDS = {
+    'kothrud': 'Ward 1 — Kothrud',
+    'karve': 'Ward 2 — Karve Nagar',
+    'warje': 'Ward 3 — Warje',
+    'erandwane': 'Ward 4 — Erandwane',
+    'shivajinagar': 'Ward 5 — Shivajinagar',
+    'shivaji nagar': 'Ward 5 — Shivajinagar',
+    'kondhwa': 'Ward 6 — Kondhwa',
+    'hadapsar': 'Ward 7 — Hadapsar',
+    'aundh': 'Ward 8 — Aundh',
+}
+
+NAV_ROUTES_BY_ROLE = {
+    'CITIZEN': {
+        'dashboard': '/citizen/dashboard',
+        'submit': '/citizen/submit',
+        'complaints': '/citizen/complaints',
+        'profile': '/citizen/profile',
+        'track': '/track',
+    },
+    'OFFICER': {
+        'dashboard': '/officer/dashboard',
+        'complaints': '/officer/complaints',
+        'profile': '/officer/profile',
+        'track': '/track',
+    },
+    'ADMIN': {
+        'dashboard': '/admin/dashboard',
+        'analytics': '/admin/analytics',
+        'complaints': '/admin/complaints',
+        'departments': '/admin/departments',
+        'officers': '/admin/officers',
+        'citizens': '/admin/citizens',
+        'reports': '/admin/reports',
+        'settings': '/admin/settings',
+        'profile': '/admin/profile',
+        'track': '/track',
+    },
+    'PUBLIC': {
+        'home': '/',
+        'login': '/login',
+        'register': '/register',
+        'track': '/track',
+    },
+}
+
+
+def _extract_ticket_id(text):
+    """Extract numeric complaint ID from references like CIV-2026-000003, #3, or 'ticket 3'."""
+    civ_match = re.search(r'CIV-\d{4}-0*(\d+)', text, re.IGNORECASE)
+    if civ_match:
+        return int(civ_match.group(1))
+    hash_match = re.search(r'(?:#|ticket\s*(?:id|no|number)?\s*[:#]?\s*|complaint\s*(?:id|no|number)?\s*[:#]?\s*)0*(\d+)\b', text, re.IGNORECASE)
+    if hash_match:
+        return int(hash_match.group(1))
+    return None
+
+
+def _get_user_context(request, client_context):
+    """Build lightweight factual context for the assistant from request.user and DB."""
+    wards = client_context.get('wards') or DEFAULT_WARDS
+    categories = client_context.get('categories') or VALID_CATEGORIES
+    priorities = client_context.get('priorities') or VALID_PRIORITIES
+
+    user = getattr(request, 'user', None)
+    is_auth = bool(user and user.is_authenticated)
+    role = user.role if is_auth else 'PUBLIC'
+
+    open_complaints = []
+    if is_auth:
+        qs = Complaint.objects.filter(status__in=OPEN_STATUSES).order_by('-created_at')
+        if role == 'CITIZEN':
+            qs = qs.filter(citizen=user)
+        elif role == 'OFFICER':
+            qs = qs.filter(assigned_officer=user)
+        for c in qs[:5]:
+            open_complaints.append({
+                'id': c.id,
+                'title': c.title,
+                'category': c.category,
+                'status': c.status,
+                'priority': c.priority,
+                'ward': c.ward,
+                'department': c.department.name if c.department else None,
+            })
+
+    return {
+        'isAuthenticated': is_auth,
+        'role': role,
+        'userName': user.full_name if is_auth else None,
+        'userWard': user.ward if is_auth else None,
+        'userPincode': user.pincode if is_auth else None,
+        'currentPath': client_context.get('currentPath', '/'),
+        'categories': categories,
+        'wards': wards,
+        'priorities': priorities,
+        'openComplaints': open_complaints,
+    }
+
+
+def _lookup_ticket_summary(ticket_id):
+    """Fetch a safe, concise ticket summary for tracking queries."""
+    if not ticket_id:
+        return None
+    c = Complaint.objects.select_related('department', 'assigned_officer').filter(pk=ticket_id).first()
+    if not c:
+        return None
+    return {
+        'id': c.id,
+        'title': c.title,
+        'category': c.category,
+        'status': c.status,
+        'priority': c.priority,
+        'ward': c.ward or '',
+        'landmark': c.landmark or '',
+        'departmentName': c.department.name if c.department else 'Pending routing',
+        'assignedOfficerName': c.assigned_officer.full_name if c.assigned_officer else 'Pending assignment',
+        'createdAt': c.created_at.isoformat() if c.created_at else None,
+    }
+
+
+def _build_system_instruction(ctx, ticket_info):
+    """Create the Gemini system prompt grounded in CiviGo enums and live context."""
+    routes = NAV_ROUTES_BY_ROLE.get(ctx['role'], NAV_ROUTES_BY_ROLE['PUBLIC'])
+    return (
+        "You are CiviGo AI, a concise, helpful municipal assistant embedded in a slim sidebar of the CiviGo Smart Civic Issue Resolution web app.\n"
+        "Your primary goals:\n"
+        "1) Help citizens draft and register civic complaints clearly by extracting structured fields for the complaint form.\n"
+        "2) Help any user understand CiviGo workflows, SLA targets (LOW=15d, MEDIUM=10d, HIGH=5d, CRITICAL=2d), public ticket tracking, and navigation.\n\n"
+        f"Current user context:\n{json.dumps(ctx, ensure_ascii=False)}\n"
+        f"Allowed navigation routes for this role: {json.dumps(routes)}\n"
+        f"Referenced ticket lookup (if any): {json.dumps(ticket_info, ensure_ascii=False)}\n\n"
+        "Rules:\n"
+        "- Keep replies short, friendly, and directly actionable (2-4 sentences).\n"
+        "- Never invent ticket statuses or metrics not present in the context above.\n"
+        "- If the user describes a civic problem (pothole, garbage, water leak, power cut, drainage, streetlight, traffic, noise, stray animals, encroachment) "
+        "or asks to file/register a complaint, set actionType='FILL_COMPLAINT' and populate as many fields as you can:\n"
+        "  * title: clear 10-120 char summary\n"
+        "  * category: MUST be one of " + ", ".join(VALID_CATEGORIES) + "\n"
+        "  * priority: MUST be one of LOW, MEDIUM, HIGH, CRITICAL\n"
+        "  * description: well-written >=25 char description suitable for municipal officers\n"
+        "  * ward: exact match from context wards if mentioned (or userWard if available), else empty string\n"
+        "  * landmark: nearby landmark if mentioned, else empty string\n"
+        "  * pincode: 6-digit Indian PIN if mentioned (or userPincode), else empty string\n"
+        "- If the user asks to check a specific ticket ID and Referenced ticket lookup is present, set actionType='SHOW_TICKET' with ticketId.\n"
+        "- If the user explicitly asks to open/go to a page, set actionType='NAVIGATE' and path from allowed navigation routes.\n"
+        "- Otherwise set actionType='NONE'.\n"
+    )
+
+
+def _call_gemini(message, history, ctx, ticket_info):
+    """Call Google Gemini generateContent REST API with structured JSON output."""
+    api_key = getattr(settings, 'GEMINI_API_KEY', '')
+    if not api_key:
+        return None
+
+    model = getattr(settings, 'GEMINI_MODEL', 'gemini-3.5-flash-lite')
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
+
+    contents = []
+    for item in (history or [])[-8:]:
+        role = 'model' if item.get('role') == 'assistant' else 'user'
+        text = str(item.get('text', '')).strip()
+        if text:
+            contents.append({'role': role, 'parts': [{'text': text[:1500]}]})
+    contents.append({'role': 'user', 'parts': [{'text': message[:2000]}]})
+
+    body = {
+        'systemInstruction': {
+            'parts': [{'text': _build_system_instruction(ctx, ticket_info)}],
+        },
+        'contents': contents,
+        'generationConfig': {
+            'temperature': 0.3,
+            'maxOutputTokens': 700,
+            'responseMimeType': 'application/json',
+            'responseSchema': {
+                'type': 'OBJECT',
+                'properties': {
+                    'reply': {'type': 'STRING'},
+                    'actionType': {
+                        'type': 'STRING',
+                        'enum': ['NONE', 'FILL_COMPLAINT', 'NAVIGATE', 'SHOW_TICKET'],
+                    },
+                    'path': {'type': 'STRING'},
+                    'ticketId': {'type': 'INTEGER'},
+                    'title': {'type': 'STRING'},
+                    'category': {'type': 'STRING'},
+                    'priority': {'type': 'STRING'},
+                    'description': {'type': 'STRING'},
+                    'ward': {'type': 'STRING'},
+                    'landmark': {'type': 'STRING'},
+                    'pincode': {'type': 'STRING'},
+                },
+                'required': ['reply', 'actionType'],
+            },
+        },
+    }
+
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(body).encode('utf-8'),
+        headers={'Content-Type': 'application/json'},
+        method='POST',
+    )
+    with urllib.request.urlopen(req, timeout=18) as resp:
+        raw = json.loads(resp.read().decode('utf-8'))
+
+    candidates = raw.get('candidates') or []
+    if not candidates:
+        raise ValueError('Empty Gemini response candidates')
+    text_out = candidates[0]['content']['parts'][0]['text']
+    parsed = json.loads(text_out)
+    return _normalize_gemini_response(parsed, ctx, ticket_info)
+
+
+def _normalize_gemini_response(parsed, ctx, ticket_info):
+    """Validate and shape Gemini output into { reply, action? }."""
+    reply = str(parsed.get('reply') or '').strip()
+    if not reply:
+        reply = 'How can I help you with CiviGo today?'
+
+    action_type = parsed.get('actionType', 'NONE')
+    action = None
+
+    if action_type == 'FILL_COMPLAINT':
+        category = parsed.get('category', 'OTHER')
+        if category not in VALID_CATEGORIES:
+            category = 'OTHER'
+        priority = parsed.get('priority', 'MEDIUM')
+        if priority not in VALID_PRIORITIES:
+            priority = 'MEDIUM'
+        ward = parsed.get('ward') or ctx.get('userWard') or ''
+        if ward not in ctx['wards']:
+            ward = ''
+        pincode = re.sub(r'\D', '', str(parsed.get('pincode') or ctx.get('userPincode') or ''))[:6]
+        action = {
+            'type': 'FILL_COMPLAINT',
+            'payload': {
+                'title': str(parsed.get('title') or '').strip()[:120],
+                'category': category,
+                'priority': priority,
+                'description': str(parsed.get('description') or '').strip()[:2000],
+                'ward': ward,
+                'landmark': str(parsed.get('landmark') or '').strip()[:150],
+                'pincode': pincode,
+            },
+        }
+    elif action_type == 'NAVIGATE':
+        allowed = set(NAV_ROUTES_BY_ROLE.get(ctx['role'], NAV_ROUTES_BY_ROLE['PUBLIC']).values())
+        path = str(parsed.get('path') or '').strip()
+        if path in allowed:
+            action = {'type': 'NAVIGATE', 'payload': {'path': path}}
+    elif action_type == 'SHOW_TICKET':
+        t_id = parsed.get('ticketId') or (ticket_info['id'] if ticket_info else None)
+        summary = ticket_info if (ticket_info and ticket_info['id'] == t_id) else _lookup_ticket_summary(t_id)
+        if summary:
+            action = {'type': 'SHOW_TICKET', 'payload': summary}
+
+    result = {'reply': reply, 'mode': 'gemini'}
+    if action:
+        result['action'] = action
+    return result
+
+
+def _detect_ward(lower_msg, wards, fallback_ward):
+    for kw, ward_name in WARD_KEYWORDS.items():
+        if kw in lower_msg and ward_name in wards:
+            return ward_name
+    ward_num_match = re.search(r'\bward\s*([1-8])\b', lower_msg)
+    if ward_num_match:
+        prefix = f"Ward {ward_num_match.group(1)} "
+        for w in wards:
+            if w.startswith(prefix):
+                return w
+    return fallback_ward or ''
+
+
+def _detect_landmark(message):
+    match = re.search(r'\b(?:near|opposite|opp\.?|beside|behind|at|outside)\s+([A-Za-z0-9\s,&-]{3,45})', message, re.IGNORECASE)
+    if not match:
+        return ''
+    landmark = re.split(r'[.,;\n]|(?:\s+(?:for|since|in\s+ward|ward|urgency|urgent|priority)\b)', match.group(0), maxsplit=1, flags=re.IGNORECASE)[0]
+    return landmark.strip(' .,-')
+
+
+def _build_draft_from_message(message, ctx):
+    lower = message.lower()
+    matched_category = None
+    for cat, keywords in CATEGORY_KEYWORDS:
+        if any(kw in lower for kw in keywords):
+            matched_category = cat
+            break
+
+    report_intent = any(w in lower for w in ['report', 'register', 'complaint', 'file ', 'submit', 'issue', 'broken', 'overflow', 'leaking', 'not working', 'blocked', 'damage'])
+    if not matched_category and not report_intent:
+        return None
+
+    category = matched_category or 'OTHER'
+    priority = 'MEDIUM'
+    if any(w in lower for w in ['critical', 'emergency', 'burst', 'electrocution', 'spark', 'flooding', 'hazard', 'danger']):
+        priority = 'CRITICAL'
+    elif any(w in lower for w in ['urgent', 'high', 'days', 'week', 'school', 'hospital', 'traffic']):
+        priority = 'HIGH'
+    elif any(w in lower for w in ['minor', 'small', 'low']):
+        priority = 'LOW'
+
+    ward = _detect_ward(lower, ctx['wards'], ctx.get('userWard'))
+    landmark = _detect_landmark(message)
+    pin_match = re.search(r'\b([1-9]\d{5})\b', message)
+    pincode = pin_match.group(1) if pin_match else (ctx.get('userPincode') or '')
+
+    cat_label = CATEGORY_LABELS.get(category, 'Civic Issue')
+    title = f"{cat_label} {landmark}".strip() if landmark else f"{cat_label} reported in {ward or 'local ward'}"
+    if len(title) < 10:
+        title = f"Civic issue: {cat_label}"
+    title = title[:120]
+
+    clean_msg = message.strip()
+    description = clean_msg if len(clean_msg) >= 25 else f"{cat_label} reported by citizen. Details: {clean_msg}. Requires municipal inspection and timely resolution."
+
+    return {
+        'title': title,
+        'category': category,
+        'priority': priority,
+        'description': description[:2000],
+        'ward': ward,
+        'landmark': landmark,
+        'pincode': pincode,
+    }
+
+
+def _fallback_assistant_reply(message, ctx, ticket_info):
+    """Keyword-based fallback engine used when GEMINI_API_KEY is absent or unreachable."""
+    lower = message.lower().strip()
+    ticket_id = _extract_ticket_id(message)
+
+    # 1. Explicit ticket lookup
+    if ticket_id is not None:
+        if ticket_info:
+            return {
+                'reply': (
+                    f"Ticket #{ticket_info['id']} ({ticket_info['title']}) is currently {ticket_info['status']} "
+                    f"with {ticket_info['priority']} priority under {ticket_info['departmentName']}."
+                ),
+                'mode': 'fallback',
+                'action': {'type': 'SHOW_TICKET', 'payload': ticket_info},
+            }
+        return {
+            'reply': f"I could not find a complaint with reference #{ticket_id}. You can verify the reference ID on the Track Issue page.",
+            'mode': 'fallback',
+            'action': {'type': 'NAVIGATE', 'payload': {'path': '/track'}},
+        }
+
+    # 2. Complaint drafting / registration help
+    draft = _build_draft_from_message(message, ctx)
+    if draft:
+        missing = []
+        if not draft['ward']:
+            missing.append('ward')
+        if not draft['landmark']:
+            missing.append('nearby landmark')
+        missing_hint = f" Please also confirm the {' and '.join(missing)} on the form." if missing else ''
+        cat_label = CATEGORY_LABELS.get(draft['category'], draft['category'])
+        return {
+            'reply': (
+                f"I prepared a {cat_label} complaint draft with {draft['priority']} priority "
+                f"({PRIORITY_SLA_DAYS[draft['priority']]}-day SLA target).{missing_hint} Click Auto-Fill Complaint Form below to review and submit."
+            ),
+            'mode': 'fallback',
+            'action': {'type': 'FILL_COMPLAINT', 'payload': draft},
+        }
+
+    # 3. Navigation requests
+    routes = NAV_ROUTES_BY_ROLE.get(ctx['role'], NAV_ROUTES_BY_ROLE['PUBLIC'])
+    nav_hints = [
+        (['my complaint', 'complaints list', 'all complaint', 'assigned complaint'], routes.get('complaints'), 'your complaints list'),
+        (['submit', 'new complaint', 'report page'], routes.get('submit'), 'the complaint submission page'),
+        (['track', 'status page'], routes.get('track'), 'the public ticket tracker'),
+        (['dashboard', 'home'], routes.get('dashboard') or routes.get('home'), 'your dashboard'),
+        (['analytics', 'charts', 'stats'], routes.get('analytics'), 'analytics'),
+        (['profile', 'account'], routes.get('profile'), 'your profile'),
+        (['login', 'sign in'], routes.get('login'), 'sign in'),
+        (['register', 'sign up'], routes.get('register'), 'citizen registration'),
+    ]
+    for triggers, path, label in nav_hints:
+        if path and any(t in lower for t in triggers):
+            return {
+                'reply': f"Sure — click below to open {label}.",
+                'mode': 'fallback',
+                'action': {'type': 'NAVIGATE', 'payload': {'path': path}},
+            }
+
+    # 4. Open complaints summary for authenticated user
+    if any(w in lower for w in ['open', 'my status', 'active', 'pending']) and ctx['isAuthenticated']:
+        open_items = ctx['openComplaints']
+        if not open_items:
+            return {
+                'reply': "You currently have no open complaints in your queue.",
+                'mode': 'fallback',
+            }
+        top = open_items[0]
+        return {
+            'reply': f"You have {len(open_items)} open ticket(s) shown in context, starting with #{top['id']} ({top['title']} — {top['status']}).",
+            'mode': 'fallback',
+        }
+
+    # 5. SLA / photo / general help
+    if 'sla' in lower or 'time' in lower or 'priority' in lower:
+        return {
+            'reply': "CiviGo SLA targets are: Critical (2 days), High (5 days), Medium (10 days), and Low (15 days). Describe your issue and I can suggest the right priority and pre-fill your complaint!",
+            'mode': 'fallback',
+        }
+
+    if 'photo' in lower or 'image' in lower or 'upload' in lower:
+        return {
+            'reply': "You can attach up to 4 JPG, PNG, or WebP photos (max 5 MB each) on the Report an Issue form to help field officers verify the site faster.",
+            'mode': 'fallback',
+        }
+
+    return {
+        'reply': (
+            "I'm CiviGo AI! Tell me about any civic issue (e.g., 'Water pipe leaking near Kothrud bus depot') and I will categorize and auto-fill a complaint draft for you, "
+            "or ask me to track a ticket like '#1'."
+        ),
+        'mode': 'fallback',
+    }
+
+
+@api_view(['POST'])
+@permission_classes([AllowAny])
+def assistant_chat(request):
+    """Handle conversational assistant queries via Gemini API with deterministic fallback."""
+    message = str(request.data.get('message') or '').strip()
+    if not message:
+        return Response({'message': 'Message is required'}, status=status.HTTP_400_BAD_REQUEST)
+
+    history = request.data.get('history') or []
+    client_context = request.data.get('context') or {}
+    ctx = _get_user_context(request, client_context)
+
+    ticket_id = _extract_ticket_id(message)
+    ticket_info = _lookup_ticket_summary(ticket_id) if ticket_id is not None else None
+
+    try:
+        gemini_result = _call_gemini(message, history, ctx, ticket_info)
+        if gemini_result is not None:
+            return Response(gemini_result)
+    except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, ValueError, KeyError, json.JSONDecodeError) as exc:
+        logger.warning(f"Gemini assistant call failed, using fallback engine: {exc}")
+
+    return Response(_fallback_assistant_reply(message, ctx, ticket_info))
+

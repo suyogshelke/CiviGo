@@ -18,6 +18,24 @@ import dj_database_url
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 
+def _load_local_env(env_path: Path) -> None:
+    """Populate os.environ from a local .env file without overriding existing vars."""
+    if not env_path.is_file():
+        return
+    for raw_line in env_path.read_text(encoding='utf-8').splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith('#') or '=' not in line:
+            continue
+        key, value = line.split('=', 1)
+        key = key.strip()
+        value = value.strip().strip('"').strip("'")
+        if key:
+            os.environ.setdefault(key, value)
+
+
+_load_local_env(BASE_DIR / '.env')
+
+
 # Quick-start development settings - unsuitable for production
 # See https://docs.djangoproject.com/en/6.1/howto/deployment/checklist/
 
@@ -172,4 +190,8 @@ SIMPLE_JWT = {
 MEDIA_URL = '/api/files/'
 MEDIA_ROOT = os.path.join(BASE_DIR, 'uploads')
 os.makedirs(MEDIA_ROOT, exist_ok=True)
+
+# AI Assistant (Gemini API — server-side only; set in backend/.env or Render env vars)
+GEMINI_API_KEY = os.environ.get('GEMINI_API_KEY', '').strip()
+GEMINI_MODEL = os.environ.get('GEMINI_MODEL', 'gemini-3.5-flash-lite').strip() or 'gemini-3.5-flash-lite'
 

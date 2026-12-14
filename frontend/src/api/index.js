@@ -14,6 +14,7 @@ import * as usersApi from './users';
 import * as analyticsApi from './analytics';
 import * as feedbackApi from './feedback';
 import * as systemApi from './system';
+import * as assistantApi from './assistant';
 
 export const USE_MOCK = String(import.meta.env.VITE_USE_MOCK_API) === 'true';
 
@@ -25,6 +26,7 @@ export const api = {
   analytics: analyticsApi,
   feedback: feedbackApi,
   system: systemApi,
+  assistant: assistantApi,
 };
 
 export { ApiError } from './client';

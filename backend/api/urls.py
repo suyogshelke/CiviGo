@@ -26,4 +26,6 @@ urlpatterns = [
     path('analytics/overview', views.analytics_overview),
     path('analytics/officer', views.analytics_officer),
     path('analytics/citizen', views.analytics_citizen),
+
+    path('assistant/chat', views.assistant_chat),
 ]

@@ -3,6 +3,7 @@ import { ROLES } from './utils/constants';
 import ProtectedRoute from './auth/ProtectedRoute';
 import PublicLayout from './components/layout/PublicLayout';
 import AppLayout from './components/layout/AppLayout';
+import AiSidebar from './components/assistant/AiSidebar';
 
 // Public pages
 import Landing from './pages/public/Landing';
@@ -38,7 +39,8 @@ import AdminProfile from './pages/admin/Profile';
 
 export default function App() {
   return (
-    <Routes>
+    <>
+      <Routes>
       {/* Public */}
       <Route element={<PublicLayout />}>
         <Route path="/" element={<Landing />} />
@@ -87,6 +89,8 @@ export default function App() {
       {/* Fallback */}
       <Route path="/404" element={<NotFound />} />
       <Route path="*" element={<Navigate to="/404" replace />} />
-    </Routes>
+      </Routes>
+      <AiSidebar />
+    </>
   );
 }

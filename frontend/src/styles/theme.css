@@ -1237,3 +1237,142 @@ body.theme-light {
   background: rgba(15, 23, 42, 0.25);
 }
 
+/* ==========================================================================
+   CiviGo AI Assistant Sidebar
+   ========================================================================== */
+
+.cp-ai-fab {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  z-index: 1055;
+  border-radius: 999px;
+  padding: 0.7rem 1.2rem;
+  box-shadow: 0 10px 30px rgba(0, 242, 254, 0.35), 0 4px 16px rgba(0, 0, 0, 0.45);
+}
+
+.cp-ai-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1058;
+  background: rgba(7, 11, 20, 0.55);
+  backdrop-filter: blur(4px);
+  border: 0;
+}
+
+.cp-ai-drawer {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: min(390px, 100vw);
+  z-index: 1060;
+  display: flex;
+  flex-direction: column;
+  background: rgba(11, 17, 32, 0.94);
+  backdrop-filter: blur(24px);
+  -webkit-backdrop-filter: blur(24px);
+  border-left: 1px solid rgba(56, 189, 248, 0.25);
+  box-shadow: -16px 0 48px rgba(0, 0, 0, 0.65);
+  transform: translateX(100%);
+  visibility: hidden;
+  transition: transform 0.28s cubic-bezier(0.16, 1, 0.3, 1), visibility 0.28s;
+}
+
+.cp-ai-drawer.open {
+  transform: translateX(0);
+  visibility: visible;
+}
+
+.cp-ai-header {
+  border-color: var(--cp-border) !important;
+  background: rgba(16, 25, 46, 0.75);
+}
+
+.cp-ai-avatar {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  background: linear-gradient(135deg, #0284C7 0%, var(--cp-cyan) 100%);
+  color: #070B14;
+  font-size: 1rem;
+  box-shadow: 0 0 16px rgba(0, 242, 254, 0.35);
+}
+
+.cp-ai-chip {
+  border: 1px solid rgba(56, 189, 248, 0.28);
+  background: rgba(56, 189, 248, 0.08);
+  color: var(--cp-text);
+  border-radius: 999px;
+  padding: 0.25rem 0.65rem;
+  font-size: 0.73rem;
+  font-weight: 500;
+  transition: all 0.15s ease;
+  cursor: pointer;
+}
+
+.cp-ai-chip:hover:not(:disabled) {
+  background: rgba(56, 189, 248, 0.18);
+  border-color: var(--cp-cyan);
+}
+
+.cp-ai-chip:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.cp-ai-bubble {
+  max-width: 88%;
+  padding: 0.7rem 0.9rem;
+  border-radius: 14px;
+  font-size: 0.87rem;
+  line-height: 1.45;
+}
+
+.cp-ai-bubble.user {
+  background: linear-gradient(135deg, #0284C7 0%, #0EA5E9 100%);
+  color: #FFFFFF;
+  border-bottom-right-radius: 4px;
+}
+
+.cp-ai-bubble.assistant {
+  background: rgba(22, 34, 61, 0.82);
+  border: 1px solid var(--cp-border);
+  color: var(--cp-text);
+  border-bottom-left-radius: 4px;
+}
+
+.cp-ai-action-card {
+  background: rgba(7, 11, 20, 0.65);
+  border: 1px solid rgba(56, 189, 248, 0.25);
+}
+
+[data-theme="light"] .cp-ai-drawer {
+  background: rgba(255, 255, 255, 0.97) !important;
+  border-left: 1px solid rgba(15, 23, 42, 0.1) !important;
+  box-shadow: -12px 0 40px rgba(15, 23, 42, 0.14) !important;
+}
+
+[data-theme="light"] .cp-ai-header {
+  background: #f8fafc !important;
+}
+
+[data-theme="light"] .cp-ai-chip {
+  background: rgba(2, 132, 199, 0.08);
+  border-color: rgba(2, 132, 199, 0.22);
+  color: #0f172a;
+}
+
+[data-theme="light"] .cp-ai-bubble.assistant {
+  background: #f1f5f9;
+  color: #0f172a;
+  border-color: rgba(15, 23, 42, 0.08);
+}
+
+[data-theme="light"] .cp-ai-action-card {
+  background: #ffffff;
+  border-color: rgba(2, 132, 199, 0.22);
+}
+

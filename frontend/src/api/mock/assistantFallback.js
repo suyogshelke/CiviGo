@@ -1,0 +1,232 @@
+import { CATEGORIES, PRIORITY_META, WARDS, ROLES } from '../../utils/constants';
+import { getDb } from './db';
+
+const CATEGORY_KEYWORDS = [
+  ['WATER_LEAKAGE', ['water leak', 'pipe burst', 'burst pipe', 'leaking pipe', 'pipeline', 'water waste']],
+  ['WATER_SUPPLY', ['no water', 'water supply', 'low water', 'water shortage', 'tap dry']],
+  ['POTHOLE', ['pothole', 'road damage', 'broken road', 'crater', 'asphalt', 'pavement']],
+  ['GARBAGE', ['garbage', 'trash', 'waste', 'dump', 'litter', 'rubbish', 'dustbin', 'bin overflowing']],
+  ['DRAINAGE', ['drainage', 'sewage', 'sewer', 'waterlogging', 'clogged drain', 'gutter', 'manhole']],
+  ['STREETLIGHT', ['streetlight', 'street light', 'lamp post', 'dark lane', 'bulb out']],
+  ['ELECTRICITY', ['electricity', 'power cut', 'power outage', 'blackout', 'transformer', 'wire', 'voltage']],
+  ['TRAFFIC', ['traffic', 'signal', 'red light', 'junction', 'congestion']],
+  ['ENCROACHMENT', ['encroachment', 'illegal stall', 'footpath blocked', 'illegal construction']],
+  ['STRAY_ANIMALS', ['stray dog', 'stray animal', 'dogs', 'cattle', 'menace']],
+  ['NOISE', ['noise', 'loudspeaker', 'construction noise', 'sound pollution']],
+];
+
+const WARD_KEYWORDS = {
+  kothrud: 'Ward 1 — Kothrud',
+  karve: 'Ward 2 — Karve Nagar',
+  warje: 'Ward 3 — Warje',
+  erandwane: 'Ward 4 — Erandwane',
+  shivajinagar: 'Ward 5 — Shivajinagar',
+  'shivaji nagar': 'Ward 5 — Shivajinagar',
+  kondhwa: 'Ward 6 — Kondhwa',
+  hadapsar: 'Ward 7 — Hadapsar',
+  aundh: 'Ward 8 — Aundh',
+};
+
+const NAV_BY_ROLE = {
+  [ROLES.CITIZEN]: {
+    dashboard: '/citizen/dashboard',
+    submit: '/citizen/submit',
+    complaints: '/citizen/complaints',
+    profile: '/citizen/profile',
+    track: '/track',
+  },
+  [ROLES.OFFICER]: {
+    dashboard: '/officer/dashboard',
+    complaints: '/officer/complaints',
+    profile: '/officer/profile',
+    track: '/track',
+  },
+  [ROLES.ADMIN]: {
+    dashboard: '/admin/dashboard',
+    analytics: '/admin/analytics',
+    complaints: '/admin/complaints',
+    departments: '/admin/departments',
+    officers: '/admin/officers',
+    citizens: '/admin/citizens',
+    reports: '/admin/reports',
+    settings: '/admin/settings',
+    profile: '/admin/profile',
+    track: '/track',
+  },
+  PUBLIC: {
+    home: '/',
+    login: '/login',
+    register: '/register',
+    track: '/track',
+  },
+};
+
+function extractTicketId(text) {
+  const civ = text.match(/CIV-\d{4}-0*(\d+)/i);
+  if (civ) return Number(civ[1]);
+  const ref = text.match(/(?:#|ticket\s*(?:id|no|number)?\s*[:#]?\s*|complaint\s*(?:id|no|number)?\s*[:#]?\s*)0*(\d+)\b/i);
+  return ref ? Number(ref[1]) : null;
+}
+
+function detectWard(lower, userWard) {
+  for (const [kw, wardName] of Object.entries(WARD_KEYWORDS)) {
+    if (lower.includes(kw)) return wardName;
+  }
+  const numMatch = lower.match(/\bward\s*([1-8])\b/);
+  if (numMatch) {
+    const prefix = `Ward ${numMatch[1]} `;
+    const found = WARDS.find((w) => w.startsWith(prefix));
+    if (found) return found;
+  }
+  return userWard || '';
+}
+
+function detectLandmark(message) {
+  const match = message.match(/\b(?:near|opposite|opp\.?|beside|behind|at|outside)\s+([A-Za-z0-9\s,&-]{3,45})/i);
+  if (!match) return '';
+  return match[0]
+    .split(/[.,;\n]|\s+(?:for|since|in\s+ward|ward|urgency|urgent|priority)\b/i)[0]
+    .trim()
+    .replace(/[.,-]+$/, '');
+}
+
+function buildDraft(message, context) {
+  const lower = message.toLowerCase();
+  let matchedCategory = null;
+  for (const [cat, keywords] of CATEGORY_KEYWORDS) {
+    if (keywords.some((kw) => lower.includes(kw))) {
+      matchedCategory = cat;
+      break;
+    }
+  }
+
+  const reportIntent = ['report', 'register', 'complaint', 'file ', 'submit', 'issue', 'broken', 'overflow', 'leaking', 'not working', 'blocked', 'damage']
+    .some((w) => lower.includes(w));
+
+  if (!matchedCategory && !reportIntent) return null;
+
+  const category = matchedCategory || 'OTHER';
+  let priority = 'MEDIUM';
+  if (['critical', 'emergency', 'burst', 'electrocution', 'spark', 'flooding', 'hazard', 'danger'].some((w) => lower.includes(w))) {
+    priority = 'CRITICAL';
+  } else if (['urgent', 'high', 'days', 'week', 'school', 'hospital', 'traffic'].some((w) => lower.includes(w))) {
+    priority = 'HIGH';
+  } else if (['minor', 'small', 'low'].some((w) => lower.includes(w))) {
+    priority = 'LOW';
+  }
+
+  const ward = detectWard(lower, context?.userWard);
+  const landmark = detectLandmark(message);
+  const pinMatch = message.match(/\b([1-9]\d{5})\b/);
+  const pincode = pinMatch ? pinMatch[1] : (context?.userPincode || '');
+
+  const label = CATEGORIES[category]?.label || 'Civic Issue';
+  let title = landmark ? `${label} ${landmark}` : `${label} reported in ${ward || 'local ward'}`;
+  if (title.length < 10) title = `Civic issue: ${label}`;
+  title = title.slice(0, 120);
+
+  const trimmed = message.trim();
+  const description = trimmed.length >= 25
+    ? trimmed.slice(0, 2000)
+    : `${label} reported by citizen. Details: ${trimmed}. Requires municipal inspection and timely resolution.`;
+
+  return { title, category, priority, description, ward, landmark, pincode };
+}
+
+/**
+ * Deterministic keyword-based assistant used in offline mock mode or when
+ * the live API / LLM key is unavailable.
+ */
+export function runAssistantFallback(message, context = {}, { lookupMockDb = false } = {}) {
+  const clean = String(message || '').trim();
+  const lower = clean.toLowerCase();
+  const role = context.role || 'PUBLIC';
+  const routes = NAV_BY_ROLE[role] || NAV_BY_ROLE.PUBLIC;
+
+  const ticketId = extractTicketId(clean);
+  if (ticketId) {
+    if (lookupMockDb) {
+      const found = getDb().complaints.find((c) => c.id === ticketId);
+      if (found) {
+        return {
+          reply: `Ticket #${found.id} (${found.title}) is currently ${found.status} with ${found.priority} priority under ${found.departmentName || 'Pending routing'}.`,
+          mode: 'fallback',
+          action: {
+            type: 'SHOW_TICKET',
+            payload: {
+              id: found.id,
+              title: found.title,
+              category: found.category,
+              status: found.status,
+              priority: found.priority,
+              ward: found.wardName || '',
+              departmentName: found.departmentName || 'Pending routing',
+              createdAt: found.createdAt,
+            },
+          },
+        };
+      }
+    }
+    return {
+      reply: `You can inspect ticket #${ticketId} directly on the Track Issue page.`,
+      mode: 'fallback',
+      action: { type: 'NAVIGATE', payload: { path: '/track' } },
+    };
+  }
+
+  const draft = buildDraft(clean, context);
+  if (draft) {
+    const missing = [];
+    if (!draft.ward) missing.push('ward');
+    if (!draft.landmark) missing.push('nearby landmark');
+    const missingHint = missing.length ? ` Please verify the ${missing.join(' and ')} on the form.` : '';
+    const catLabel = CATEGORIES[draft.category]?.label || draft.category;
+    const slaDays = PRIORITY_META[draft.priority]?.slaDays || 10;
+
+    return {
+      reply: `I prepared a ${catLabel} complaint draft with ${draft.priority} priority (${slaDays}-day SLA target).${missingHint} Click Auto-Fill Complaint Form below to review and submit.`,
+      mode: 'fallback',
+      action: { type: 'FILL_COMPLAINT', payload: draft },
+    };
+  }
+
+  const navHints = [
+    [['my complaint', 'complaints list', 'all complaint', 'assigned complaint'], routes.complaints, 'your complaints list'],
+    [['submit', 'new complaint', 'report page'], routes.submit, 'the complaint submission page'],
+    [['track', 'status page'], routes.track, 'the public ticket tracker'],
+    [['dashboard', 'home'], routes.dashboard || routes.home, 'your dashboard'],
+    [['analytics', 'charts', 'stats'], routes.analytics, 'analytics'],
+    [['profile', 'account'], routes.profile, 'your profile'],
+    [['login', 'sign in'], routes.login, 'sign in'],
+    [['register', 'sign up'], routes.register, 'citizen registration'],
+  ];
+  for (const [triggers, path, label] of navHints) {
+    if (path && triggers.some((t) => lower.includes(t))) {
+      return {
+        reply: `Sure — click below to open ${label}.`,
+        mode: 'fallback',
+        action: { type: 'NAVIGATE', payload: { path } },
+      };
+    }
+  }
+
+  if (lower.includes('sla') || lower.includes('time') || lower.includes('priority')) {
+    return {
+      reply: 'CiviGo SLA targets are: Critical (2 days), High (5 days), Medium (10 days), and Low (15 days). Describe your issue and I can suggest the right priority and pre-fill your complaint!',
+      mode: 'fallback',
+    };
+  }
+
+  if (lower.includes('photo') || lower.includes('image') || lower.includes('upload')) {
+    return {
+      reply: 'You can attach up to 4 JPG, PNG, or WebP photos (max 5 MB each) on the Report an Issue form to help officers verify the site faster.',
+      mode: 'fallback',
+    };
+  }
+
+  return {
+    reply: "I'm CiviGo AI! Describe any civic issue (e.g., 'Pothole near Kothrud bus depot') and I will categorize and auto-fill a complaint draft for you, or ask me to track a ticket like '#1'.",
+    mode: 'fallback',
+  };
+}
+

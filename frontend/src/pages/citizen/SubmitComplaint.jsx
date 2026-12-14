@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../../api';
 import { useToast } from '../../context/ToastContext';
+import { useAssistant } from '../../context/AssistantContext';
 import { formatTicket } from '../../utils/formatters';
 import PageHeader from '../../components/common/PageHeader';
 import ComplaintForm from '../../components/complaints/ComplaintForm';
@@ -11,12 +12,14 @@ export default function SubmitComplaint() {
   useDocumentTitle('Report an issue');
   const toast = useToast();
   const navigate = useNavigate();
+  const { draftComplaint, draftVersion, clearDraft, openSidebar } = useAssistant();
   const [submitting, setSubmitting] = useState(false);
 
   const handleSubmit = async (form) => {
     setSubmitting(true);
     try {
       const created = await api.complaints.create(form);
+      clearDraft();
       toast.success(`Complaint ${formatTicket(created.id, created.createdAt)} submitted successfully.`);
       navigate(`/citizen/complaints/${created.id}`);
     } catch (err) {
@@ -31,7 +34,30 @@ export default function SubmitComplaint() {
         eyebrow="CITIZEN ISSUE DISPATCH"
         title="Report a Civic Problem"
         subtitle="Submit photographic and geo-tagged incident data. CiviGo automatically routes the ticket to the designated municipal department."
+        actions={
+          <button type="button" className="btn btn-outline-primary btn-sm" onClick={openSidebar}>
+            <i className="bi bi-stars" />
+            <span>Draft with CiviGo AI</span>
+          </button>
+        }
       />
+      {draftComplaint && (
+        <div
+          className="glass-card p-3 rounded-3 mb-3 d-flex justify-content-between align-items-center gap-3 flex-wrap"
+          style={{
+            background: 'rgba(0, 242, 254, 0.08)',
+            border: '1px solid rgba(0, 242, 254, 0.3)',
+          }}
+        >
+          <div className="d-flex align-items-center gap-2 small text-white">
+            <i className="bi bi-magic text-cyan" />
+            <span>Pre-filled by <strong>CiviGo AI</strong> — please verify the ward, landmark, and attach photo evidence before submitting.</span>
+          </div>
+          <button type="button" className="btn btn-sm btn-outline-light" onClick={clearDraft}>
+            Dismiss banner
+          </button>
+        </div>
+      )}
       <div
         className="glass-card p-3.5 rounded-3 mb-4 d-flex gap-3 align-items-center"
         style={{
@@ -51,7 +77,12 @@ export default function SubmitComplaint() {
       </div>
 
       <div className="glass-panel border-glow rounded-4 p-4 p-md-5 shadow-2xl">
-        <ComplaintForm onSubmit={handleSubmit} submitting={submitting} />
+        <ComplaintForm
+          onSubmit={handleSubmit}
+          submitting={submitting}
+          initialValues={draftComplaint}
+          draftVersion={draftVersion}
+        />
       </div>
     </div>
   );

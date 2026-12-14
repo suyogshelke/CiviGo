@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { CATEGORIES, CATEGORY_KEYS, PRIORITY, PRIORITY_META, WARDS } from '../../utils/constants';
 import { validateComplaint, hasErrors } from '../../utils/validators';
 import ImageUploader from './ImageUploader';
@@ -8,12 +8,23 @@ const EMPTY = {
   pincode: '', priority: PRIORITY.MEDIUM, latitude: null, longitude: null,
 };
 
-/** The citizen complaint submission form, with live validation. */
-export default function ComplaintForm({ onSubmit, submitting }) {
-  const [form, setForm] = useState(EMPTY);
+/** The citizen complaint submission form, with live validation and AI prefill support. */
+export default function ComplaintForm({ onSubmit, submitting, initialValues = null, draftVersion = 0 }) {
+  const [form, setForm] = useState(() => (initialValues ? { ...EMPTY, ...initialValues } : EMPTY));
   const [files, setFiles] = useState([]);
   const [errors, setErrors] = useState({});
   const [locating, setLocating] = useState(false);
+
+  useEffect(() => {
+    if (!initialValues || draftVersion === 0) return;
+    setForm((prev) => ({
+      ...EMPTY,
+      ...initialValues,
+      latitude: prev.latitude,
+      longitude: prev.longitude,
+    }));
+    setErrors({});
+  }, [initialValues, draftVersion]);
 
   const set = (patch) => setForm((f) => ({ ...f, ...patch }));
 

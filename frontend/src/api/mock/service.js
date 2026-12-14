@@ -12,6 +12,7 @@ import {
   STATUS, ROLES, CATEGORIES, PRIORITY_META, canTransition, isOpenStatus,
 } from '../../utils/constants';
 import { daysBetween } from '../../utils/formatters';
+import { runAssistantFallback } from './assistantFallback';
 
 /* ------------------------------------------------------------------- auth */
 
@@ -502,6 +503,11 @@ async function citizenStats(citizenId) {
   };
 }
 
+async function assistantChat({ message, context }) {
+  await delay(220);
+  return runAssistantFallback(message, context, { lookupMockDb: true });
+}
+
 export const mockService = {
   login, register, me, updateProfile, changePassword,
   listComplaints, getComplaint, createComplaint, transitionComplaint, setPriority,
@@ -509,5 +515,6 @@ export const mockService = {
   listDepartments, saveDepartment,
   listUsers, saveOfficer, toggleUserActive,
   analytics, officerStats, citizenStats,
+  assistantChat,
   resetDb,
 };

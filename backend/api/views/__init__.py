@@ -21,6 +21,7 @@ from .analytics import (
     analytics_officer,
     analytics_citizen,
 )
+from .assistant import assistant_chat
 
 __all__ = [
     'login',
@@ -43,4 +44,5 @@ __all__ = [
     'analytics_overview',
     'analytics_officer',
     'analytics_citizen',
+    'assistant_chat',
 ]

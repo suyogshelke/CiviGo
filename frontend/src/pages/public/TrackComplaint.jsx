@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { useCallback, useEffect, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import { api } from '../../api';
 import { formatTicket, formatDate } from '../../utils/formatters';
 import { CATEGORIES } from '../../utils/constants';
@@ -12,16 +12,17 @@ import useDocumentTitle from '../../hooks/useDocumentTitle';
 /** Public, no-login lookup of a complaint by its numeric id / ticket number. */
 export default function TrackComplaint() {
   useDocumentTitle('Track a complaint');
-  const [ref, setRef] = useState('');
+  const [searchParams] = useSearchParams();
+  const initialQuery = searchParams.get('id') || '';
+  const [ref, setRef] = useState(initialQuery);
   const [complaint, setComplaint] = useState(null);
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
 
-  const search = async (e) => {
-    e.preventDefault();
+  const lookupTicket = useCallback(async (rawRef) => {
     setError(null);
     setComplaint(null);
-    const id = ref.replace(/\D/g, '').replace(/^0+/, '');
+    const id = String(rawRef || '').replace(/\D/g, '').replace(/^0+/, '');
     if (!id) {
       setError('Enter a valid reference ID, e.g. 1001 or CIV-2026-001001');
       return;
@@ -35,6 +36,18 @@ export default function TrackComplaint() {
     } finally {
       setBusy(false);
     }
+  }, []);
+
+  useEffect(() => {
+    if (initialQuery) {
+      setRef(initialQuery);
+      lookupTicket(initialQuery);
+    }
+  }, [initialQuery, lookupTicket]);
+
+  const search = async (e) => {
+    e.preventDefault();
+    lookupTicket(ref);
   };
 
   return (
