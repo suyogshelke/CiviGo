@@ -243,6 +243,74 @@ class AssistantChatTests(TestCase):
         self.assertEqual(data['action']['type'], 'INSERT_NOTE')
         self.assertIn('Repair crew', data['action']['payload']['note'])
 
+    @override_settings(GEMINI_API_KEY='')
+    def test_multilingual_marathi_hindi_voice_fallback_drafts_english_complaint(self):
+        self.client.force_authenticate(user=self.citizen)
+        res_mr = self.client.post('/api/assistant/chat', {
+            'message': 'कोथरूड मध्ये रस्त्यावर मोठा खड्डा आहे, तातडीने दुरुस्ती करा',
+            'context': {'speechLang': 'mr-IN', 'inputSource': 'voice'},
+        }, format='json')
+        self.assertEqual(res_mr.status_code, 200)
+        mr_data = res_mr.json()
+        self.assertEqual(mr_data['action']['type'], 'FILL_COMPLAINT')
+        mr_payload = mr_data['action']['payload']
+        self.assertEqual(mr_payload['category'], 'POTHOLE')
+        self.assertEqual(mr_payload['priority'], 'HIGH')
+        self.assertEqual(mr_payload['ward'], 'Ward 1 — Kothrud')
+        self.assertIn('Pothole', mr_payload['title'])
+        self.assertIn('Citizen note:', mr_payload['description'])
+
+        res_hi = self.client.post('/api/assistant/chat', {
+            'message': 'हडपसर में कचरा जमा है',
+            'context': {'speechLang': 'hi-IN', 'inputSource': 'voice'},
+        }, format='json')
+        self.assertEqual(res_hi.status_code, 200)
+        hi_payload = res_hi.json()['action']['payload']
+        self.assertEqual(hi_payload['category'], 'GARBAGE')
+        self.assertEqual(hi_payload['ward'], 'Ward 7 — Hadapsar')
+
+    @override_settings(GEMINI_API_KEY='fake-test-key', GEMINI_MODEL='gemini-3.5-flash-lite')
+    @patch('api.views.assistant.urllib.request.urlopen')
+    def test_gemini_multilingual_voice_structures_english_complaint(self, mock_urlopen):
+        mock_resp = MagicMock()
+        mock_resp.__enter__.return_value.read.return_value = json.dumps({
+            'candidates': [{
+                'content': {
+                    'parts': [{
+                        'text': json.dumps({
+                            'reply': 'I translated your Marathi report and prepared an English Pothole complaint draft.',
+                            'actionType': 'FILL_COMPLAINT',
+                            'title': 'Deep pothole damaging road near Kothrud bus stand',
+                            'category': 'POTHOLE',
+                            'priority': 'HIGH',
+                            'description': 'Citizen reported a deep pothole causing traffic danger near Kothrud bus stand.',
+                            'ward': 'Ward 1 — Kothrud',
+                            'landmark': 'Kothrud bus stand',
+                            'pincode': '411038',
+                        }),
+                    }],
+                },
+            }],
+        }).encode('utf-8')
+        mock_urlopen.return_value = mock_resp
+
+        self.client.force_authenticate(user=self.citizen)
+        res = self.client.post('/api/assistant/chat', {
+            'message': 'कोथरूड बस स्टँड जवळ मोठा खड्डा आहे',
+            'context': {'speechLang': 'mr-IN', 'inputSource': 'voice'},
+        }, format='json')
+        self.assertEqual(res.status_code, 200)
+        req_arg = mock_urlopen.call_args[0][0]
+        sent_body = json.loads(req_arg.data.decode('utf-8'))
+        sys_text = sent_body['systemInstruction']['parts'][0]['text']
+        self.assertIn('Marathi', sys_text)
+        self.assertIn('mr-IN', sys_text)
+        data = res.json()
+        self.assertEqual(data['mode'], 'gemini')
+        self.assertEqual(data['action']['type'], 'FILL_COMPLAINT')
+        self.assertEqual(data['action']['payload']['category'], 'POTHOLE')
+        self.assertEqual(data['action']['payload']['ward'], 'Ward 1 — Kothrud')
+
 
 class ComplaintReliabilityTests(TestCase):
     def setUp(self):

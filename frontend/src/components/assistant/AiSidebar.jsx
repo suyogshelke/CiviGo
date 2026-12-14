@@ -2,9 +2,16 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useAssistant } from '../../context/AssistantContext';
 import { useAuth } from '../../auth/AuthContext';
 import { useToast } from '../../context/ToastContext';
+import useSpeechInput from '../../hooks/useSpeechInput';
 import { CATEGORIES, PRIORITY_META, ROLES, STATUS_META, UPLOAD_RULES } from '../../utils/constants';
 import { formatBytes, formatTicket } from '../../utils/formatters';
 import { validateFile } from '../../utils/validators';
+
+const SPEECH_LANGUAGES = [
+  { code: 'en-IN', short: 'EN', label: 'English', placeholder: 'Describe issue, speak, or attach photo…' },
+  { code: 'hi-IN', short: 'हिं', label: 'हिन्दी', placeholder: 'हिन्दी में बोलें या लिखें (या फ़ोटो जोड़ें)…' },
+  { code: 'mr-IN', short: 'मर', label: 'मराठी', placeholder: 'मराठीत बोला किंवा लिहा (किंवा फोटो जोडा)…' },
+];
 
 function getQuickPrompts(role) {
   if (role === ROLES.OFFICER) {
@@ -23,7 +30,7 @@ function getQuickPrompts(role) {
   }
   return [
     'Large pothole near Kothrud bus depot',
-    'Water pipe leaking urgently in Erandwane',
+    'माझ्या वॉर्ड मध्ये कचरा साचला आहे',
     'Track ticket #1',
     'How many photos can I upload?',
   ];
@@ -117,11 +124,45 @@ export default function AiSidebar() {
   } = useAssistant();
 
   const [input, setInput] = useState('');
+  const [speechLang, setSpeechLang] = useState('en-IN');
   const [photoFile, setPhotoFile] = useState(null);
   const [dragging, setDragging] = useState(false);
   const endRef = useRef(null);
   const inputRef = useRef(null);
   const fileInputRef = useRef(null);
+
+  const activeLang = useMemo(
+    () => SPEECH_LANGUAGES.find((l) => l.code === speechLang) || SPEECH_LANGUAGES[0],
+    [speechLang],
+  );
+
+  const handleVoiceResult = (spokenText) => {
+    const clean = spokenText.trim();
+    if (!clean) return;
+    if (input.trim()) {
+      setInput((prev) => `${prev.trim()} ${clean}`.slice(0, 600));
+      return;
+    }
+    const fileToSend = photoFile;
+    setPhotoFile(null);
+    sendMessage(clean, fileToSend, { speechLang, inputSource: 'voice' });
+  };
+
+  const {
+    supported: speechSupported,
+    listening,
+    interimTranscript,
+    start: startVoice,
+    stop: stopVoice,
+  } = useSpeechInput({
+    lang: speechLang,
+    onResult: handleVoiceResult,
+    onError: (msg) => toast.warning(msg),
+  });
+
+  useEffect(() => {
+    if (!open && listening) stopVoice({ cancel: true });
+  }, [open, listening, stopVoice]);
 
   const photoPreviewUrl = useMemo(() => (photoFile ? URL.createObjectURL(photoFile) : null), [photoFile]);
 
@@ -151,11 +192,12 @@ export default function AiSidebar() {
   const handleSubmit = (e) => {
     e.preventDefault();
     if ((!input.trim() && !photoFile) || busy) return;
+    if (listening) stopVoice({ cancel: true });
     const text = input;
     const fileToSend = photoFile;
     setInput('');
     setPhotoFile(null);
-    sendMessage(text, fileToSend);
+    sendMessage(text, fileToSend, { speechLang, inputSource: 'text' });
   };
 
   const quickPrompts = getQuickPrompts(user?.role);
@@ -211,7 +253,7 @@ export default function AiSidebar() {
                 </span>
               </div>
               <div className="small" style={{ color: 'var(--cp-text-secondary)', fontSize: '0.72rem' }}>
-                Photo &amp; Text Complaint Copilot
+                Voice (MR/HI/EN), Photo &amp; Text Copilot
               </div>
             </div>
           </div>
@@ -270,6 +312,12 @@ export default function AiSidebar() {
                       className="cp-ai-msg-img mb-2"
                     />
                   )}
+                  {m.inputSource === 'voice' && (
+                    <div className="small opacity-75 mb-1 d-inline-flex align-items-center gap-1" style={{ fontSize: '0.68rem' }}>
+                      <i className="bi bi-mic-fill" />
+                      <span>Voice ({m.speechLang || 'auto'})</span>
+                    </div>
+                  )}
                   <div style={{ whiteSpace: 'pre-wrap' }}>{m.text}</div>
 
                   {m.action?.type === 'FILL_COMPLAINT' && (
@@ -313,6 +361,50 @@ export default function AiSidebar() {
 
         {/* Composer */}
         <form onSubmit={handleSubmit} className="p-3 border-top" style={{ borderColor: 'var(--cp-border)' }}>
+          {/* Multilingual voice selector */}
+          <div className="d-flex align-items-center justify-content-between gap-2 mb-2">
+            <div className="d-flex align-items-center gap-1">
+              <span className="small" style={{ color: 'var(--cp-text-secondary)', fontSize: '0.7rem' }}>
+                <i className="bi bi-translate me-1 text-cyan" />Voice/Text:
+              </span>
+              {SPEECH_LANGUAGES.map((l) => (
+                <button
+                  key={l.code}
+                  type="button"
+                  className={`cp-ai-lang-pill ${speechLang === l.code ? 'active' : ''}`}
+                  disabled={busy || listening}
+                  onClick={() => setSpeechLang(l.code)}
+                  title={`${l.label} (${l.code})`}
+                >
+                  {l.short}
+                </button>
+              ))}
+            </div>
+            <span className="small" style={{ color: 'var(--cp-text-secondary)', fontSize: '0.68rem' }}>
+              Auto-fills English
+            </span>
+          </div>
+
+          {listening && (
+            <div className="cp-ai-voice-bar d-flex align-items-center justify-content-between gap-2 p-2 rounded-3 mb-2">
+              <div className="d-flex align-items-center gap-2 overflow-hidden">
+                <span className="cp-ai-mic-dot" />
+                <div className="small text-white text-truncate">
+                  {interimTranscript
+                    ? `“${interimTranscript}”`
+                    : `Listening in ${activeLang.label}… speak your civic issue`}
+                </div>
+              </div>
+              <button
+                type="button"
+                className="btn btn-sm btn-outline-light px-2 py-0.5 flex-shrink-0"
+                onClick={() => stopVoice({ cancel: true })}
+              >
+                Cancel
+              </button>
+            </div>
+          )}
+
           {photoFile && photoPreviewUrl && (
             <div className="cp-ai-photo-bar d-flex align-items-center gap-2 p-2 rounded-3 mb-2">
               <img
@@ -360,12 +452,26 @@ export default function AiSidebar() {
             >
               <i className="bi bi-camera-fill text-cyan" />
             </button>
+            <button
+              type="button"
+              className={`btn px-2.5 ${listening ? 'btn-danger cp-ai-mic-active' : 'btn-outline-light'}`}
+              onClick={startVoice}
+              disabled={busy}
+              title={
+                speechSupported
+                  ? (listening ? 'Finish speaking & send' : `Speak in ${activeLang.label} (${activeLang.code})`)
+                  : 'Browser microphone speech unavailable'
+              }
+              aria-label={listening ? 'Stop voice recording' : 'Speak complaint with microphone'}
+            >
+              <i className={`bi ${listening ? 'bi-stop-circle-fill' : 'bi-mic-fill text-cyan'}`} />
+            </button>
             <input
               ref={inputRef}
               type="text"
               className="form-control"
-              placeholder={photoFile ? 'Optional landmark or ward…' : 'Describe issue or attach photo…'}
-              value={input}
+              placeholder={photoFile ? 'Optional landmark or ward…' : activeLang.placeholder}
+              value={interimTranscript ? `${input}${input ? ' ' : ''}${interimTranscript}` : input}
               maxLength={600}
               onChange={(e) => setInput(e.target.value)}
               disabled={busy}

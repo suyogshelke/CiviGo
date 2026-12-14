@@ -2,29 +2,71 @@ import { CATEGORIES, PRIORITY_META, WARDS, ROLES } from '../../utils/constants';
 import { getDb } from './db';
 
 const CATEGORY_KEYWORDS = [
-  ['WATER_LEAKAGE', ['water leak', 'pipe burst', 'burst pipe', 'leaking pipe', 'pipeline', 'water waste']],
-  ['WATER_SUPPLY', ['no water', 'water supply', 'low water', 'water shortage', 'tap dry']],
-  ['POTHOLE', ['pothole', 'road damage', 'broken road', 'crater', 'asphalt', 'pavement']],
-  ['GARBAGE', ['garbage', 'trash', 'waste', 'dump', 'litter', 'rubbish', 'dustbin', 'bin overflowing']],
-  ['DRAINAGE', ['drainage', 'sewage', 'sewer', 'waterlogging', 'clogged drain', 'gutter', 'manhole']],
-  ['STREETLIGHT', ['streetlight', 'street light', 'lamp post', 'dark lane', 'bulb out']],
-  ['ELECTRICITY', ['electricity', 'power cut', 'power outage', 'blackout', 'transformer', 'wire', 'voltage']],
-  ['TRAFFIC', ['traffic', 'signal', 'red light', 'junction', 'congestion']],
-  ['ENCROACHMENT', ['encroachment', 'illegal stall', 'footpath blocked', 'illegal construction']],
-  ['STRAY_ANIMALS', ['stray dog', 'stray animal', 'dogs', 'cattle', 'menace']],
-  ['NOISE', ['noise', 'loudspeaker', 'construction noise', 'sound pollution']],
+  ['WATER_LEAKAGE', [
+    'water leak', 'pipe burst', 'burst pipe', 'leaking pipe', 'pipeline', 'water waste',
+    'पाणी गळती', 'पाईप फुटला', 'पाणी वाया', 'पानी लीक', 'पाइप फूट', 'pani leak', 'paani leak', 'pipe foot',
+  ]],
+  ['WATER_SUPPLY', [
+    'no water', 'water supply', 'low water', 'water shortage', 'tap dry',
+    'पाणी नाही', 'पाणी पुरवठा', 'पाणी येत नाही', 'पानी नहीं', 'पानी की समस्या', 'pani nahi', 'paani nahi', 'no pani', 'pani band',
+  ]],
+  ['POTHOLE', [
+    'pothole', 'road damage', 'broken road', 'crater', 'asphalt', 'pavement',
+    'खड्डा', 'खड्डे', 'रस्ता खराब', 'रस्ता तुटला', 'गड्ढा', 'गड्ढे', 'सड़क खराब', 'khadda', 'khadde', 'gaddha', 'rasta kharab', 'sadak',
+  ]],
+  ['GARBAGE', [
+    'garbage', 'trash', 'waste', 'dump', 'litter', 'rubbish', 'dustbin', 'bin overflowing',
+    'कचरा', 'घाण', 'डस्टबिन', 'कचऱ्याचा ढीग', 'कूड़ा', 'गंदगी', 'कचरा', 'kachra', 'kachara', 'kooda', 'gandagi', 'safai',
+  ]],
+  ['DRAINAGE', [
+    'drainage', 'sewage', 'sewer', 'waterlogging', 'clogged drain', 'gutter', 'manhole',
+    'गटार', 'नाला', 'चेंबर', 'सांडपाणी', 'तुंबले', 'नाली', 'सीवर', 'gatar', 'nala', 'naali', 'chamber',
+  ]],
+  ['STREETLIGHT', [
+    'streetlight', 'street light', 'lamp post', 'dark lane', 'bulb out',
+    'स्ट्रीट लाईट', 'पथदिवा', 'दिवा बंद', 'दिवे बंद', 'अंधार', 'स्ट्रीट लाइट', 'बत्ती बंद', 'अंधेरा', 'diva band', 'batti band', 'light band',
+  ]],
+  ['ELECTRICITY', [
+    'electricity', 'power cut', 'power outage', 'blackout', 'transformer', 'wire', 'voltage',
+    'वीज', 'लाईट गेली', 'विज पुरवठा', 'ट्रान्सफॉर्मर', 'बिजली', 'करंट', 'bijli', 'light gayi', 'veeja',
+  ]],
+  ['TRAFFIC', [
+    'traffic', 'signal', 'red light', 'junction', 'congestion',
+    'ट्रॅफिक', 'सिग्नल', 'वाहतूक कोंडी', 'जाम', 'ट्रैफिक', 'सिग्नल बंद', 'traffic jam', 'signal band',
+  ]],
+  ['ENCROACHMENT', [
+    'encroachment', 'illegal stall', 'footpath blocked', 'illegal construction',
+    'अतिक्रमण', 'फुटपाथ', 'बेकायदेशीर', 'ठेला', 'अवैध', 'atikraman', 'thela',
+  ]],
+  ['STRAY_ANIMALS', [
+    'stray dog', 'stray animal', 'dogs', 'cattle', 'menace',
+    'भटके कुत्रे', 'कुत्रे', 'जनावरे', 'आवारा कुत्ते', 'कुत्ते', 'kutte', 'kutre', 'awara',
+  ]],
+  ['NOISE', [
+    'noise', 'loudspeaker', 'construction noise', 'sound pollution',
+    'ध्वनी प्रदूषण', 'आवाज', 'स्पीकर', 'शोर', 'डीजे', 'dj', 'awaaz', 'shor',
+  ]],
 ];
 
 const WARD_KEYWORDS = {
   kothrud: 'Ward 1 — Kothrud',
+  'कोथरूड': 'Ward 1 — Kothrud',
   karve: 'Ward 2 — Karve Nagar',
+  'कर्वे': 'Ward 2 — Karve Nagar',
   warje: 'Ward 3 — Warje',
+  'वारजे': 'Ward 3 — Warje',
   erandwane: 'Ward 4 — Erandwane',
+  'एरंडवणे': 'Ward 4 — Erandwane',
   shivajinagar: 'Ward 5 — Shivajinagar',
   'shivaji nagar': 'Ward 5 — Shivajinagar',
+  'शिवाजीनगर': 'Ward 5 — Shivajinagar',
+  'शिवाजी नगर': 'Ward 5 — Shivajinagar',
   kondhwa: 'Ward 6 — Kondhwa',
+  'कोंढवा': 'Ward 6 — Kondhwa',
   hadapsar: 'Ward 7 — Hadapsar',
+  'हडपसर': 'Ward 7 — Hadapsar',
   aundh: 'Ward 8 — Aundh',
+  'औंध': 'Ward 8 — Aundh',
 };
 
 const NAV_BY_ROLE = {
@@ -72,7 +114,7 @@ function detectWard(lower, userWard) {
   for (const [kw, wardName] of Object.entries(WARD_KEYWORDS)) {
     if (lower.includes(kw)) return wardName;
   }
-  const numMatch = lower.match(/\bward\s*([1-8])\b/);
+  const numMatch = lower.match(/(?:ward|वॉर्ड|प्रभाग|वार्ड)\s*([1-8])/);
   if (numMatch) {
     const prefix = `Ward ${numMatch[1]} `;
     const found = WARDS.find((w) => w.startsWith(prefix));
@@ -100,18 +142,27 @@ function buildDraft(message, context) {
     }
   }
 
-  const reportIntent = ['report', 'register', 'complaint', 'file ', 'submit', 'issue', 'broken', 'overflow', 'leaking', 'not working', 'blocked', 'damage']
-    .some((w) => lower.includes(w));
+  const reportIntent = [
+    'report', 'register', 'complaint', 'file ', 'submit', 'issue', 'broken', 'overflow',
+    'leaking', 'not working', 'blocked', 'damage', 'तक्रार', 'शिकायत', 'फुटल', 'तुट', 'बंद',
+    'खराब', 'समस्या', 'samasya', 'takrar', 'shikayat',
+  ].some((w) => lower.includes(w));
 
   if (!matchedCategory && !reportIntent) return null;
 
   const category = matchedCategory || 'OTHER';
   let priority = 'MEDIUM';
-  if (['critical', 'emergency', 'burst', 'electrocution', 'spark', 'flooding', 'hazard', 'danger'].some((w) => lower.includes(w))) {
+  if ([
+    'critical', 'emergency', 'burst', 'electrocution', 'spark', 'flooding', 'hazard', 'danger',
+    'धोका', 'आणीबाणी', 'खतरा', 'शॉर्ट', 'अत्यंत', 'khatra', 'dhoka', 'bhayankar',
+  ].some((w) => lower.includes(w))) {
     priority = 'CRITICAL';
-  } else if (['urgent', 'high', 'days', 'week', 'school', 'hospital', 'traffic'].some((w) => lower.includes(w))) {
+  } else if ([
+    'urgent', 'high', 'days', 'week', 'school', 'hospital', 'traffic',
+    'तातडी', 'तत्काळ', 'लवकर', 'जल्दी', 'दिवसां', 'दिन से', 'tatkal', 'lavkar', 'jaldi',
+  ].some((w) => lower.includes(w))) {
     priority = 'HIGH';
-  } else if (['minor', 'small', 'low'].some((w) => lower.includes(w))) {
+  } else if (['minor', 'small', 'low', 'कमी', 'छोटा', 'हल्का'].some((w) => lower.includes(w))) {
     priority = 'LOW';
   }
 
@@ -126,9 +177,10 @@ function buildDraft(message, context) {
   title = title.slice(0, 120);
 
   const trimmed = message.trim();
-  const description = trimmed.length >= 25
+  const hasNonAscii = Array.from(trimmed).some((ch) => ch.charCodeAt(0) > 127);
+  const description = !hasNonAscii && trimmed.length >= 25
     ? trimmed.slice(0, 2000)
-    : `${label} reported by citizen. Details: ${trimmed}. Requires municipal inspection and timely resolution.`;
+    : `${label} reported via citizen input${ward ? ` in ${ward}` : ''}. Citizen note: "${trimmed}". Requires municipal inspection and timely resolution.`.slice(0, 2000);
 
   return { title, category, priority, description, ward, landmark, pincode };
 }

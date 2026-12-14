@@ -38,29 +38,72 @@ DEFAULT_WARDS = [
 ]
 
 CATEGORY_KEYWORDS = [
-    ('WATER_LEAKAGE', ['water leak', 'pipe burst', 'burst pipe', 'leaking pipe', 'pipeline', 'water waste']),
-    ('WATER_SUPPLY', ['no water', 'water supply', 'low water', 'water shortage', 'tap dry']),
-    ('POTHOLE', ['pothole', 'road damage', 'broken road', 'crater', 'asphalt', 'pavement']),
-    ('GARBAGE', ['garbage', 'trash', 'waste', 'dump', 'litter', 'rubbish', 'dustbin', 'bin overflowing']),
-    ('DRAINAGE', ['drainage', 'sewage', 'sewer', 'waterlogging', 'clogged drain', 'gutter', 'manhole']),
-    ('STREETLIGHT', ['streetlight', 'street light', 'lamp post', 'dark lane', 'bulb out']),
-    ('ELECTRICITY', ['electricity', 'power cut', 'power outage', 'blackout', 'transformer', 'wire', 'voltage']),
-    ('TRAFFIC', ['traffic', 'signal', 'red light', 'junction', 'congestion']),
-    ('ENCROACHMENT', ['encroachment', 'illegal stall', 'footpath blocked', 'illegal construction']),
-    ('STRAY_ANIMALS', ['stray dog', 'stray animal', 'dogs', 'cattle', 'menace']),
-    ('NOISE', ['noise', 'loudspeaker', 'construction noise', 'sound pollution']),
+    ('WATER_LEAKAGE', [
+        'water leak', 'pipe burst', 'burst pipe', 'leaking pipe', 'pipeline', 'water waste',
+        'पाणी गळती', 'पाईप फुटला', 'पाणी वाया', 'पानी लीक', 'पाइप फूट', 'pani leak', 'paani leak', 'pipe foot',
+    ]),
+    ('WATER_SUPPLY', [
+        'no water', 'water supply', 'low water', 'water shortage', 'tap dry',
+        'पाणी नाही', 'पाणी पुरवठा', 'पाणी येत नाही', 'नल कोरडा', 'पानी नहीं', 'पानी की समस्या', 'pani nahi', 'paani nahi', 'no pani', 'pani band',
+    ]),
+    ('POTHOLE', [
+        'pothole', 'road damage', 'broken road', 'crater', 'asphalt', 'pavement',
+        'खड्डा', 'खड्डे', 'रस्ता खराब', 'रस्ता तुटला', 'गड्ढा', 'गड्ढे', 'सड़क खराब', 'टूटी सड़क', 'khadda', 'khadde', 'gaddha', 'rasta kharab', 'sadak',
+    ]),
+    ('GARBAGE', [
+        'garbage', 'trash', 'waste', 'dump', 'litter', 'rubbish', 'dustbin', 'bin overflowing',
+        'कचरा', 'घाण', 'डस्टबिन', 'कचऱ्याचा ढीग', 'कूड़ा', 'गंदगी', 'कचरा', 'kachra', 'kachara', 'kooda', 'gandagi', 'safai',
+    ]),
+    ('DRAINAGE', [
+        'drainage', 'sewage', 'sewer', 'waterlogging', 'clogged drain', 'gutter', 'manhole',
+        'गटार', 'नाला', 'चेंबर', 'सांडपाणी', 'तुंबले', 'नाली', 'सीवर', 'जलभराव', 'gatar', 'nala', 'naali', 'chamber',
+    ]),
+    ('STREETLIGHT', [
+        'streetlight', 'street light', 'lamp post', 'dark lane', 'bulb out',
+        'स्ट्रीट लाईट', 'पथदिवा', 'दिवा बंद', 'दिवे बंद', 'अंधार', 'स्ट्रीट लाइट', 'बत्ती बंद', 'अंधेरा', 'diva band', 'batti band', 'light band', 'andhera',
+    ]),
+    ('ELECTRICITY', [
+        'electricity', 'power cut', 'power outage', 'blackout', 'transformer', 'wire', 'voltage',
+        'वीज', 'लाईट गेली', 'विज पुरवठा', 'ट्रान्सफॉर्मर', 'तार तुटली', 'बिजली', 'करंट', 'bijli', 'light gayi', 'veeja', 'khamba',
+    ]),
+    ('TRAFFIC', [
+        'traffic', 'signal', 'red light', 'junction', 'congestion',
+        'ट्रॅफिक', 'सिग्नल', 'वाहतूक कोंडी', 'जाम', 'चौक', 'ट्रैफिक', 'सिग्नल बंद', 'traffic jam', 'signal band',
+    ]),
+    ('ENCROACHMENT', [
+        'encroachment', 'illegal stall', 'footpath blocked', 'illegal construction',
+        'अतिक्रमण', 'फुटपाथ', 'बेकायदेशीर', 'ठेला', 'अवैध', 'तिक्रमण', 'atikraman', 'thela',
+    ]),
+    ('STRAY_ANIMALS', [
+        'stray dog', 'stray animal', 'dogs', 'cattle', 'menace',
+        'भटके कुत्रे', 'कुत्रे', 'जनावरे', 'आवारा कुत्ते', 'कुत्ते', 'गाय', 'kutte', 'kutre', 'awara',
+    ]),
+    ('NOISE', [
+        'noise', 'loudspeaker', 'construction noise', 'sound pollution',
+        'ध्वनी प्रदूषण', 'आवाज', 'स्पीकर', 'गोंगाट', 'शोर', 'डीजे', 'dj', 'awaaz', 'shor',
+    ]),
 ]
 
 WARD_KEYWORDS = {
     'kothrud': 'Ward 1 — Kothrud',
+    'कोथरूड': 'Ward 1 — Kothrud',
+    'कोथरूड': 'Ward 1 — Kothrud',
     'karve': 'Ward 2 — Karve Nagar',
+    'कर्वे': 'Ward 2 — Karve Nagar',
     'warje': 'Ward 3 — Warje',
+    'वारजे': 'Ward 3 — Warje',
     'erandwane': 'Ward 4 — Erandwane',
+    'एरंडवणे': 'Ward 4 — Erandwane',
     'shivajinagar': 'Ward 5 — Shivajinagar',
     'shivaji nagar': 'Ward 5 — Shivajinagar',
+    'शिवाजीनगर': 'Ward 5 — Shivajinagar',
+    'शिवाजी नगर': 'Ward 5 — Shivajinagar',
     'kondhwa': 'Ward 6 — Kondhwa',
+    'कोंढवा': 'Ward 6 — Kondhwa',
     'hadapsar': 'Ward 7 — Hadapsar',
+    'हडपसर': 'Ward 7 — Hadapsar',
     'aundh': 'Ward 8 — Aundh',
+    'औंध': 'Ward 8 — Aundh',
 }
 
 NAV_ROUTES_BY_ROLE = {
@@ -144,6 +187,8 @@ def _get_user_context(request, client_context):
         'userWard': user.ward if is_auth else None,
         'userPincode': user.pincode if is_auth else None,
         'currentPath': client_context.get('currentPath', '/'),
+        'speechLang': client_context.get('speechLang'),
+        'inputSource': client_context.get('inputSource', 'text'),
         'categories': categories,
         'wards': wards,
         'priorities': priorities,
@@ -192,6 +237,9 @@ def _build_system_instruction(ctx, ticket_info, has_image=False):
         f"Referenced ticket lookup (if any): {json.dumps(ticket_info, ensure_ascii=False)}\n\n"
         "Rules:\n"
         "- Keep replies short, friendly, and directly actionable (2-4 sentences).\n"
+        "- Multilingual & voice support: Citizens may write or dictate via microphone in Marathi (मराठी), Hindi (हिन्दी), Hinglish/Romanized Marathi, or English. "
+        "Understand their issue fluently regardless of script or language.\n"
+        "- Whenever actionType='FILL_COMPLAINT', ALWAYS translate and write `title`, `description`, and `landmark` in clear, formal English so municipal field teams can immediately act on the structured complaint form.\n"
         "- Never invent ticket statuses or metrics not present in the context above.\n"
         "- If the user describes a civic problem (pothole, garbage, water leak, power cut, drainage, streetlight, traffic, noise, stray animals, encroachment) "
         "or asks to file/register a complaint, set actionType='FILL_COMPLAINT' and populate as many fields as you can:\n"
@@ -338,7 +386,7 @@ def _detect_ward(lower_msg, wards, fallback_ward):
     for kw, ward_name in WARD_KEYWORDS.items():
         if kw in lower_msg and ward_name in wards:
             return ward_name
-    ward_num_match = re.search(r'\bward\s*([1-8])\b', lower_msg)
+    ward_num_match = re.search(r'(?:ward|वॉर्ड|प्रभाग|वार्ड)\s*([1-8])', lower_msg)
     if ward_num_match:
         prefix = f"Ward {ward_num_match.group(1)} "
         for w in wards:
@@ -363,17 +411,27 @@ def _build_draft_from_message(message, ctx):
             matched_category = cat
             break
 
-    report_intent = any(w in lower for w in ['report', 'register', 'complaint', 'file ', 'submit', 'issue', 'broken', 'overflow', 'leaking', 'not working', 'blocked', 'damage'])
+    report_intent = any(w in lower for w in [
+        'report', 'register', 'complaint', 'file ', 'submit', 'issue', 'broken', 'overflow',
+        'leaking', 'not working', 'blocked', 'damage', 'तक्रार', 'शिकायत', 'फुटल', 'तुट', 'बंद',
+        'खराब', 'समस्या', 'samasya', 'takrar', 'shikayat',
+    ])
     if not matched_category and not report_intent:
         return None
 
     category = matched_category or 'OTHER'
     priority = 'MEDIUM'
-    if any(w in lower for w in ['critical', 'emergency', 'burst', 'electrocution', 'spark', 'flooding', 'hazard', 'danger']):
+    if any(w in lower for w in [
+        'critical', 'emergency', 'burst', 'electrocution', 'spark', 'flooding', 'hazard', 'danger',
+        'धोका', 'आणीबाणी', 'खतरा', 'शॉर्ट', 'अत्यंत', 'khatra', 'dhoka', 'bhayankar',
+    ]):
         priority = 'CRITICAL'
-    elif any(w in lower for w in ['urgent', 'high', 'days', 'week', 'school', 'hospital', 'traffic']):
+    elif any(w in lower for w in [
+        'urgent', 'high', 'days', 'week', 'school', 'hospital', 'traffic',
+        'तातडी', 'तत्काळ', 'लवकर', 'जल्दी', 'दिवसां', 'दिन से', 'tatkal', 'lavkar', 'jaldi',
+    ]):
         priority = 'HIGH'
-    elif any(w in lower for w in ['minor', 'small', 'low']):
+    elif any(w in lower for w in ['minor', 'small', 'low', 'कमी', 'छोटा', 'हल्का']):
         priority = 'LOW'
 
     ward = _detect_ward(lower, ctx['wards'], ctx.get('userWard'))
@@ -388,7 +446,15 @@ def _build_draft_from_message(message, ctx):
     title = title[:120]
 
     clean_msg = message.strip()
-    description = clean_msg if len(clean_msg) >= 25 else f"{cat_label} reported by citizen. Details: {clean_msg}. Requires municipal inspection and timely resolution."
+    has_non_ascii = any(ord(ch) > 127 for ch in clean_msg)
+    if has_non_ascii or len(clean_msg) < 25:
+        loc_note = f" in {ward}" if ward else ''
+        description = (
+            f"{cat_label} reported via citizen input{loc_note}. "
+            f"Citizen note: \"{clean_msg}\". Requires municipal inspection and timely resolution."
+        )
+    else:
+        description = clean_msg
 
     return {
         'title': title,

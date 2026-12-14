@@ -1400,6 +1400,62 @@ body.theme-light {
   border-color: rgba(2, 132, 199, 0.25);
 }
 
+.cp-ai-lang-pill {
+  border: 1px solid rgba(56, 189, 248, 0.25);
+  background: transparent;
+  color: var(--cp-text-secondary);
+  border-radius: 6px;
+  padding: 0.1rem 0.45rem;
+  font-size: 0.68rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.cp-ai-lang-pill.active {
+  background: rgba(56, 189, 248, 0.22);
+  border-color: var(--cp-cyan);
+  color: #FFFFFF;
+}
+
+[data-theme="light"] .cp-ai-lang-pill.active {
+  background: rgba(2, 132, 199, 0.14);
+  border-color: #0284C7;
+  color: #0f172a;
+}
+
+.cp-ai-voice-bar {
+  background: rgba(220, 38, 38, 0.16);
+  border: 1px solid rgba(248, 113, 113, 0.45);
+}
+
+[data-theme="light"] .cp-ai-voice-bar {
+  background: rgba(239, 68, 68, 0.08);
+  border-color: rgba(220, 38, 38, 0.35);
+}
+
+[data-theme="light"] .cp-ai-voice-bar .text-white {
+  color: #7f1d1d !important;
+}
+
+.cp-ai-mic-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #ef4444;
+  flex-shrink: 0;
+  animation: cp-mic-pulse 1.1s infinite ease-in-out;
+}
+
+.cp-ai-mic-active {
+  animation: cp-mic-pulse 1.1s infinite ease-in-out;
+}
+
+@keyframes cp-mic-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.55); }
+  50% { box-shadow: 0 0 0 6px rgba(239, 68, 68, 0); }
+}
+
 /* ==========================================================================
    Notification Center Bell & Popover
    ========================================================================== */

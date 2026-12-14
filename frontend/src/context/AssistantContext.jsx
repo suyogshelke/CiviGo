@@ -27,7 +27,7 @@ function makeWelcomeMessage(user) {
   return {
     id: 'welcome',
     role: 'assistant',
-    text: `Hi${name}! Describe any civic issue or attach a site photo using the camera button below — I'll detect the category, severity, and auto-fill the complaint form for you.`,
+    text: `Hi${name}! Speak or type any civic issue in Marathi, Hindi, or English — or attach a photo — and I'll structure it into the English complaint form for you.`,
   };
 }
 
@@ -108,7 +108,7 @@ export function AssistantProvider({ children }) {
     else navigate(`/track?id=${ticket.id}`);
   }, [navigate, user?.role]);
 
-  const sendMessage = useCallback(async (rawText, imageFile = null) => {
+  const sendMessage = useCallback(async (rawText, imageFile = null, meta = {}) => {
     const text = String(rawText || '').trim();
     if ((!text && !imageFile) || busy) return;
 
@@ -127,6 +127,8 @@ export function AssistantProvider({ children }) {
       text: text || 'Analyze this civic issue photo and draft a complaint.',
       imagePreviewUrl: previewUrl,
       imageName: imageFile?.name || null,
+      inputSource: meta.inputSource || 'text',
+      speechLang: meta.speechLang || null,
     };
 
     const historyPayload = messages
@@ -147,6 +149,8 @@ export function AssistantProvider({ children }) {
           role: user?.role || 'PUBLIC',
           userWard: user?.ward || '',
           userPincode: user?.pincode || '',
+          speechLang: meta.speechLang || undefined,
+          inputSource: meta.inputSource || undefined,
           categories: CATEGORY_KEYS,
           wards: WARDS,
           priorities: Object.values(PRIORITY),
