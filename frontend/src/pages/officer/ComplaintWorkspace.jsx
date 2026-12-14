@@ -26,6 +26,8 @@ export default function ComplaintWorkspace() {
   const [remark, setRemark] = useState('');
   const [files, setFiles] = useState([]);
   const [busy, setBusy] = useState(false);
+  const [drafting, setDrafting] = useState(false);
+  const [draftMode, setDraftMode] = useState(null);
 
   if (loading) return <Loader full />;
   if (error || !complaint) {
@@ -77,6 +79,38 @@ export default function ComplaintWorkspace() {
     }
   };
 
+  const draftNote = async () => {
+    if (drafting || busy) return;
+    setDrafting(true);
+    try {
+      const targetStatus = complaint.status === STATUS.IN_PROGRESS ? STATUS.RESOLVED : (options[0] || complaint.status);
+      const res = await api.assistant.chat({
+        message: 'Draft an inspection or resolution remark for this complaint.',
+        context: {
+          role: 'OFFICER',
+          copilotTask: 'DRAFT_OFFICER_NOTE',
+          complaintId: complaint.id,
+          targetStatus,
+          category: complaint.category,
+          ward: complaint.wardName,
+          landmark: complaint.landmark,
+          departmentName: complaint.departmentName,
+          priority: complaint.priority,
+        },
+      });
+      const drafted = res.action?.payload?.note || res.reply;
+      if (drafted) {
+        setRemark(drafted);
+        setDraftMode(res.mode || null);
+        toast.success('AI note drafted — review or edit before submitting.');
+      }
+    } catch (err) {
+      toast.error(err.message || 'Could not draft note.');
+    } finally {
+      setDrafting(false);
+    }
+  };
+
   return (
     <div>
       <button className="btn btn-sm btn-light mb-3" onClick={() => navigate('/officer/complaints')}>
@@ -124,7 +158,33 @@ export default function ComplaintWorkspace() {
               </div>
             ) : (
               <>
-                <p className="text-muted small mb-2">Add a remark (and optional resolution photos), then choose the next step.</p>
+                <div className="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
+                  <p className="text-muted small mb-0">Add a remark (and optional resolution photos), then choose the next step.</p>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-outline-primary d-inline-flex align-items-center gap-1.5"
+                    onClick={draftNote}
+                    disabled={drafting || busy}
+                  >
+                    {drafting ? (
+                      <>
+                        <span className="spinner-border spinner-border-sm" role="status" />
+                        <span>Drafting note…</span>
+                      </>
+                    ) : (
+                      <>
+                        <i className="bi bi-stars" />
+                        <span>Draft Inspection / Resolution Note</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+                {draftMode && (
+                  <div className="small text-cyan mb-2 d-flex align-items-center gap-1.5" style={{ fontSize: '0.75rem' }}>
+                    <i className="bi bi-magic" />
+                    <span>Drafted by {draftMode === 'gemini' ? 'Gemini AI' : 'Smart Assist'} — edit as needed.</span>
+                  </div>
+                )}
                 <textarea className="form-control" rows={3} placeholder="Describe the inspection, work done, or reason…" value={remark} onChange={(e) => setRemark(e.target.value)} />
                 {[STATUS.IN_PROGRESS, STATUS.RESOLVED].includes(complaint.status) || options.includes(STATUS.RESOLVED) ? (
                   <div className="mt-3">

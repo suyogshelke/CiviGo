@@ -18,12 +18,8 @@ PRIORITY_META = {
 OPEN_STATUSES = ['SUBMITTED', 'UNDER_REVIEW', 'ASSIGNED', 'IN_PROGRESS']
 RESOLVED_STATUSES = ['RESOLVED', 'CLOSED']
 
-@api_view(['GET'])
-@permission_classes([IsAuthenticated])
-def analytics_overview(request):
-    if request.user.role != 'ADMIN':
-        return Response({'message': 'Access forbidden'}, status=status.HTTP_403_FORBIDDEN)
-
+def compute_overview_analytics():
+    """Compute city-wide overview telemetry shared by /api/analytics/overview and AI summary."""
     all_complaints = Complaint.objects.all()
     total = all_complaints.count()
 
@@ -110,7 +106,7 @@ def analytics_overview(request):
     officer_count = User.objects.filter(role='OFFICER').count()
     citizen_count = User.objects.filter(role='CITIZEN').count()
 
-    return Response({
+    return {
         'totals': {
             'total': total,
             'pending': pending,
@@ -130,7 +126,15 @@ def analytics_overview(request):
         'byDepartment': by_department,
         'trend': trend,
         'priorityMeta': PRIORITY_META,
-    })
+    }
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def analytics_overview(request):
+    if request.user.role != 'ADMIN':
+        return Response({'message': 'Access forbidden'}, status=status.HTTP_403_FORBIDDEN)
+    return Response(compute_overview_analytics())
 
 @api_view(['GET'])
 @permission_classes([IsAuthenticated])

@@ -1,5 +1,7 @@
+import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { api } from '../../api';
+import { useToast } from '../../context/ToastContext';
 import useApi from '../../hooks/useApi';
 import useDocumentTitle from '../../hooks/useDocumentTitle';
 import PageHeader from '../../components/common/PageHeader';
@@ -14,10 +16,44 @@ import { formatTicket, timeAgo, formatNumber } from '../../utils/formatters';
 export default function AdminDashboard() {
   useDocumentTitle('Dashboard');
   const navigate = useNavigate();
+  const toast = useToast();
   const { data: a, loading } = useApi(() => api.analytics.overview(), []);
   const { data: complaints } = useApi(() => api.complaints.list({}), []);
+  const [summarizing, setSummarizing] = useState(false);
+  const [execSummary, setExecSummary] = useState(null);
 
   if (loading || !a) return <Loader full label="Connecting to Municipal Analytics Engine…" />;
+
+  const generateSummary = async () => {
+    if (summarizing) return;
+    setSummarizing(true);
+    try {
+      const res = await api.assistant.chat({
+        message: 'Generate an executive ward and department summary from /api/analytics/overview.',
+        context: {
+          role: 'ADMIN',
+          copilotTask: 'ADMIN_EXECUTIVE_SUMMARY',
+          overview: a,
+        },
+      });
+      const text = res.action?.payload?.summary || res.reply;
+      setExecSummary({ text, mode: res.mode || 'fallback' });
+    } catch (err) {
+      toast.error(err.message || 'Could not generate executive summary.');
+    } finally {
+      setSummarizing(false);
+    }
+  };
+
+  const copySummary = async () => {
+    if (!execSummary?.text) return;
+    try {
+      await navigator.clipboard.writeText(execSummary.text);
+      toast.success('Executive summary copied to clipboard.');
+    } catch {
+      toast.info('Copy failed — select and copy text manually.');
+    }
+  };
 
   const statusData = Object.entries(a.byStatus || {}).map(([key, value]) => ({
     key,
@@ -36,8 +72,26 @@ export default function AdminDashboard() {
         title="City Command &amp; Operations"
         subtitle="Real-time telemetric analytics across all municipal wards, departments, and SLA pipelines."
         actions={
-          <div className="d-flex align-items-center gap-2">
+          <div className="d-flex align-items-center gap-2 flex-wrap">
             <span className="badge badge-glow">SYSTEM NOMINAL</span>
+            <button
+              type="button"
+              className="btn btn-outline-primary d-inline-flex align-items-center gap-2"
+              onClick={generateSummary}
+              disabled={summarizing}
+            >
+              {summarizing ? (
+                <>
+                  <span className="spinner-border spinner-border-sm" role="status" />
+                  <span>Summarizing…</span>
+                </>
+              ) : (
+                <>
+                  <i className="bi bi-stars" />
+                  <span>Executive Ward Summary</span>
+                </>
+              )}
+            </button>
             <Link to="/admin/reports" className="btn btn-primary d-inline-flex align-items-center gap-2 shadow-lg">
               <i className="bi bi-file-earmark-arrow-down" />
               <span>Export Audit Dossier</span>
@@ -86,6 +140,34 @@ export default function AdminDashboard() {
           />
         </div>
       </div>
+
+      {execSummary && (
+        <div className="glass-panel border-glow p-4 mb-4">
+          <div className="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2.5">
+            <div className="d-flex align-items-center gap-2">
+              <i className="bi bi-stars text-cyan" />
+              <span className="fw-bold text-white">Executive Ward Summary</span>
+              <span className="badge badge-glow" style={{ fontSize: '0.66rem' }}>
+                {execSummary.mode === 'gemini' ? 'GEMINI AI' : 'SMART ASSIST'}
+              </span>
+            </div>
+            <div className="d-flex align-items-center gap-2">
+              <button type="button" className="btn btn-sm btn-outline-light" onClick={copySummary}>
+                <i className="bi bi-clipboard me-1" />Copy
+              </button>
+              <button type="button" className="btn btn-sm btn-outline-primary" onClick={generateSummary} disabled={summarizing}>
+                <i className="bi bi-arrow-clockwise me-1" />Refresh
+              </button>
+              <button type="button" className="btn btn-sm btn-light" onClick={() => setExecSummary(null)} aria-label="Close summary">
+                <i className="bi bi-x-lg" />
+              </button>
+            </div>
+          </div>
+          <div className="small text-white" style={{ whiteSpace: 'pre-wrap', lineHeight: 1.65 }}>
+            {execSummary.text}
+          </div>
+        </div>
+      )}
 
       {/* Visual Analytics Grid */}
       <div className="row g-4 mb-4">

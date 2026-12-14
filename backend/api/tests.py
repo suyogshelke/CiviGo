@@ -159,6 +159,90 @@ class AssistantChatTests(TestCase):
         self.assertEqual(res.json()['mode'], 'gemini')
         self.assertEqual(res.json()['action']['payload']['category'], 'POTHOLE')
 
+    def test_copilot_tasks_enforce_role_permissions(self):
+        self.client.force_authenticate(user=self.citizen)
+        res_note = self.client.post('/api/assistant/chat', {
+            'message': 'Draft note',
+            'context': {'copilotTask': 'DRAFT_OFFICER_NOTE', 'complaintId': self.complaint.id},
+        }, format='json')
+        self.assertEqual(res_note.status_code, 403)
+
+        officer = User.objects.create_user(
+            email='off_c@test.in', password='Password123', full_name='Officer C', role='OFFICER', department=self.dept
+        )
+        self.client.force_authenticate(user=officer)
+        res_sum = self.client.post('/api/assistant/chat', {
+            'message': 'Summary',
+            'context': {'copilotTask': 'ADMIN_EXECUTIVE_SUMMARY'},
+        }, format='json')
+        self.assertEqual(res_sum.status_code, 403)
+
+    def test_officer_copilot_drafts_note_in_fallback_mode(self):
+        officer = User.objects.create_user(
+            email='off_d@test.in', password='Password123', full_name='Officer D', role='OFFICER', department=self.dept
+        )
+        self.client.force_authenticate(user=officer)
+        res = self.client.post('/api/assistant/chat', {
+            'message': 'Draft resolution note',
+            'context': {
+                'copilotTask': 'DRAFT_OFFICER_NOTE',
+                'complaintId': self.complaint.id,
+                'targetStatus': 'RESOLVED',
+            },
+        }, format='json')
+        self.assertEqual(res.status_code, 200)
+        data = res.json()
+        self.assertEqual(data['mode'], 'fallback')
+        self.assertEqual(data['action']['type'], 'INSERT_NOTE')
+        self.assertIn('Ward 1', data['action']['payload']['note'])
+
+    def test_admin_copilot_generates_executive_summary_from_live_analytics(self):
+        admin = User.objects.create_user(
+            email='adm_c@test.in', password='Password123', full_name='Admin C', role='ADMIN'
+        )
+        self.client.force_authenticate(user=admin)
+        res = self.client.post('/api/assistant/chat', {
+            'message': 'Executive summary',
+            'context': {'copilotTask': 'ADMIN_EXECUTIVE_SUMMARY'},
+        }, format='json')
+        self.assertEqual(res.status_code, 200)
+        data = res.json()
+        self.assertEqual(data['mode'], 'fallback')
+        self.assertEqual(data['action']['type'], 'EXECUTIVE_SUMMARY')
+        self.assertIn('Ward 1', data['action']['payload']['summary'])
+        self.assertEqual(data['action']['payload']['totals']['total'], 1)
+
+    @override_settings(GEMINI_API_KEY='fake-test-key', GEMINI_MODEL='gemini-3.5-flash-lite')
+    @patch('api.views.assistant.urllib.request.urlopen')
+    def test_officer_copilot_uses_gemini_when_configured(self, mock_urlopen):
+        mock_resp = MagicMock()
+        mock_resp.__enter__.return_value.read.return_value = json.dumps({
+            'candidates': [{
+                'content': {
+                    'parts': [{
+                        'text': json.dumps({
+                            'text': 'Site inspection near Depot verified. Repair crew has restored the road surface.',
+                        }),
+                    }],
+                },
+            }],
+        }).encode('utf-8')
+        mock_urlopen.return_value = mock_resp
+
+        officer = User.objects.create_user(
+            email='off_g@test.in', password='Password123', full_name='Officer G', role='OFFICER', department=self.dept
+        )
+        self.client.force_authenticate(user=officer)
+        res = self.client.post('/api/assistant/chat', {
+            'message': 'Draft resolution note',
+            'context': {'copilotTask': 'DRAFT_OFFICER_NOTE', 'complaintId': self.complaint.id, 'targetStatus': 'RESOLVED'},
+        }, format='json')
+        self.assertEqual(res.status_code, 200)
+        data = res.json()
+        self.assertEqual(data['mode'], 'gemini')
+        self.assertEqual(data['action']['type'], 'INSERT_NOTE')
+        self.assertIn('Repair crew', data['action']['payload']['note'])
+
 
 class ComplaintReliabilityTests(TestCase):
     def setUp(self):

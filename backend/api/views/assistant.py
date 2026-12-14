@@ -14,6 +14,7 @@ from rest_framework.response import Response
 
 from api.models import Complaint
 from api.serializers import CATEGORY_LABELS
+from api.views.analytics import compute_overview_analytics
 
 logger = logging.getLogger(__name__)
 
@@ -560,20 +561,202 @@ def _extract_image_payload(request):
     return payload, image_file.name or 'photo.jpg', None
 
 
+def _build_copilot_payload(copilot_task, user, client_context):
+    """Build factual DB payload and permissions check for Officer/Admin copilot tasks."""
+    if copilot_task == 'DRAFT_OFFICER_NOTE':
+        if not user or not user.is_authenticated or user.role not in ('OFFICER', 'ADMIN'):
+            return None, Response({'message': 'Only officers or admins can draft field notes'}, status=status.HTTP_403_FORBIDDEN)
+        c_id = client_context.get('complaintId')
+        c = Complaint.objects.select_related('department', 'citizen', 'assigned_officer').filter(pk=c_id).first() if c_id else None
+        if not c:
+            return None, Response({'message': 'Complaint not found'}, status=status.HTTP_404_NOT_FOUND)
+        return {
+            'task': 'DRAFT_OFFICER_NOTE',
+            'complaint': c,
+            'targetStatus': str(client_context.get('targetStatus') or '').strip(),
+            'context': {
+                'id': c.id,
+                'title': c.title,
+                'description': c.description[:600],
+                'category': CATEGORY_LABELS.get(c.category, c.category),
+                'status': c.status,
+                'targetStatus': str(client_context.get('targetStatus') or ''),
+                'priority': c.priority,
+                'ward': c.ward or '',
+                'landmark': c.landmark or '',
+                'department': c.department.name if c.department else 'Municipal Department',
+                'upvotes': c.upvotes.count(),
+            },
+        }, None
+
+    if copilot_task == 'ADMIN_EXECUTIVE_SUMMARY':
+        if not user or not user.is_authenticated or user.role != 'ADMIN':
+            return None, Response({'message': 'Only administrators can generate executive summaries'}, status=status.HTTP_403_FORBIDDEN)
+        overview = compute_overview_analytics()
+        return {
+            'task': 'ADMIN_EXECUTIVE_SUMMARY',
+            'overview': overview,
+            'context': {
+                'totals': overview['totals'],
+                'byStatus': overview['byStatus'],
+                'byPriority': overview['byPriority'],
+                'byWard': overview['byWard'],
+                'byDepartment': overview['byDepartment'],
+            },
+        }, None
+
+    return None, None
+
+
+def _call_copilot_gemini(copilot):
+    """Call Gemini for specialized Officer note drafting or Admin executive summary."""
+    api_key = getattr(settings, 'GEMINI_API_KEY', '')
+    if not api_key:
+        return None
+
+    model = getattr(settings, 'GEMINI_MODEL', 'gemini-3.5-flash-lite')
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
+
+    if copilot['task'] == 'DRAFT_OFFICER_NOTE':
+        instruction = (
+            "You are CiviGo AI helping a municipal field officer write an inspection or resolution remark for a citizen complaint.\n"
+            f"Complaint context:\n{json.dumps(copilot['context'], ensure_ascii=False)}\n"
+            "Write a clear, polite, professional 2-3 sentence note addressed to the citizen and audit log. "
+            "Reference the exact ward/landmark/department from context; do not invent work not implied by status/targetStatus."
+        )
+        prompt = "Draft a concise inspection or resolution note for this ticket."
+    else:
+        instruction = (
+            "You are CiviGo AI writing an Executive Ward & Department Summary for the Municipal Administrator.\n"
+            f"Live analytics (/api/analytics/overview):\n{json.dumps(copilot['context'], ensure_ascii=False)}\n"
+            "Provide a crisp 3-5 bullet/sentence executive briefing highlighting: overall ticket volume and resolution rate, "
+            "top complaint ward(s), critical open backlog, and department resolution performance bottlenecks. Use only numbers in the JSON above."
+        )
+        prompt = "Generate an executive ward summary from the current municipal analytics."
+
+    body = {
+        'systemInstruction': {'parts': [{'text': instruction}]},
+        'contents': [{'role': 'user', 'parts': [{'text': prompt}]}],
+        'generationConfig': {
+            'temperature': 0.25,
+            'maxOutputTokens': 500,
+            'responseMimeType': 'application/json',
+            'responseSchema': {
+                'type': 'OBJECT',
+                'properties': {'text': {'type': 'STRING'}},
+                'required': ['text'],
+            },
+        },
+    }
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(body).encode('utf-8'),
+        headers={'Content-Type': 'application/json'},
+        method='POST',
+    )
+    with urllib.request.urlopen(req, timeout=18) as resp:
+        raw = json.loads(resp.read().decode('utf-8'))
+    candidates = raw.get('candidates') or []
+    if not candidates:
+        raise ValueError('Empty Gemini copilot response')
+    parsed = json.loads(candidates[0]['content']['parts'][0]['text'])
+    text = str(parsed.get('text') or '').strip()
+    if not text:
+        raise ValueError('Blank Gemini copilot text')
+
+    if copilot['task'] == 'DRAFT_OFFICER_NOTE':
+        return {
+            'reply': text,
+            'mode': 'gemini',
+            'action': {'type': 'INSERT_NOTE', 'payload': {'note': text}},
+        }
+    return {
+        'reply': text,
+        'mode': 'gemini',
+        'action': {
+            'type': 'EXECUTIVE_SUMMARY',
+            'payload': {'summary': text, 'totals': copilot['overview']['totals']},
+        },
+    }
+
+
+def _fallback_copilot_reply(copilot):
+    """Deterministic fallback for Officer note drafting and Admin executive summary."""
+    if copilot['task'] == 'DRAFT_OFFICER_NOTE':
+        c = copilot['complaint']
+        target = copilot['targetStatus'] or c.status
+        cat = CATEGORY_LABELS.get(c.category, 'civic issue').lower()
+        loc = f"{c.ward}" + (f" ({c.landmark})" if c.landmark else '')
+        dept = c.department.name if c.department else 'the municipal field team'
+
+        if target == 'RESOLVED' or c.status == 'RESOLVED':
+            note = (
+                f"Field remediation for the {cat} complaint at {loc} has been completed and verified on site by {dept}. "
+                f"Residents may inspect the resolution and submit feedback."
+            )
+        elif target == 'IN_PROGRESS' or c.status == 'ASSIGNED':
+            note = (
+                f"On-site inspection completed at {loc}. {dept} crew has been deployed to carry out repair work "
+                f"for this {cat} issue in line with the {c.priority} SLA schedule."
+            )
+        else:
+            note = (
+                f"{dept} has reviewed this {cat} report at {loc} and logged an update in the remediation pipeline. "
+                f"Further progress will be posted to the timeline."
+            )
+        return {
+            'reply': note,
+            'mode': 'fallback',
+            'action': {'type': 'INSERT_NOTE', 'payload': {'note': note}},
+        }
+
+    overview = copilot['overview']
+    totals = overview['totals']
+    by_ward = overview.get('byWard') or {}
+    by_dept = overview.get('byDepartment') or {}
+
+    top_ward = max(by_ward.items(), key=lambda kv: kv[1])[0] if by_ward else 'N/A'
+    top_ward_count = by_ward.get(top_ward, 0)
+
+    dept_rates = [
+        (name, round((d['resolved'] / d['total']) * 100) if d['total'] else 0, d['total'], d['resolved'])
+        for name, d in by_dept.items()
+        if d.get('total', 0) > 0
+    ]
+    dept_rates.sort(key=lambda x: x[1])
+    bottleneck = dept_rates[0] if dept_rates else None
+    leader = dept_rates[-1] if dept_rates else None
+
+    lines = [
+        f"• Citywide Load: {totals['total']} total complaints ({totals['pending']} open, {totals['resolved']} resolved — {totals['resolutionRate']}% resolution rate, avg {totals['avgResolutionDays']} days).",
+        f"• Ward Hotspot: {top_ward} leads volume with {top_ward_count} reported ticket(s); {totals['critical']} critical open ticket(s) require immediate SLA focus.",
+    ]
+    if bottleneck:
+        lines.append(f"• Department Bottleneck: {bottleneck[0]} has the lowest clearance rate at {bottleneck[1]}% ({bottleneck[3]}/{bottleneck[2]} resolved).")
+    if leader and leader != bottleneck:
+        lines.append(f"• Top Performer: {leader[0]} leads clearance at {leader[1]}% ({leader[3]}/{leader[2]} resolved).")
+
+    summary = "\n".join(lines)
+    return {
+        'reply': summary,
+        'mode': 'fallback',
+        'action': {
+            'type': 'EXECUTIVE_SUMMARY',
+            'payload': {'summary': summary, 'totals': totals},
+        },
+    }
+
+
 @api_view(['POST'])
 @permission_classes([AllowAny])
 @parser_classes([MultiPartParser, FormParser, JSONParser])
 def assistant_chat(request):
-    """Handle text or multimodal photo assistant queries via Gemini with fallback."""
+    """Handle text, photo, or Officer/Admin copilot queries via Gemini with fallback."""
     image_payload, image_name, img_err = _extract_image_payload(request)
     if img_err is not None:
         return img_err
 
     message = str(request.data.get('message') or '').strip()
-    if not message and not image_payload:
-        return Response({'message': 'Message or image is required'}, status=status.HTTP_400_BAD_REQUEST)
-
-    effective_message = message or 'Analyze this civic issue photo and draft a complaint for me.'
     history = _parse_json_field(request.data.get('history'), [])
     client_context = _parse_json_field(request.data.get('context'), {})
     if not isinstance(history, list):
@@ -581,6 +764,23 @@ def assistant_chat(request):
     if not isinstance(client_context, dict):
         client_context = {}
 
+    copilot_task = str(client_context.get('copilotTask') or '').strip()
+    if copilot_task in ('DRAFT_OFFICER_NOTE', 'ADMIN_EXECUTIVE_SUMMARY'):
+        copilot, err_resp = _build_copilot_payload(copilot_task, request.user, client_context)
+        if err_resp is not None:
+            return err_resp
+        try:
+            res = _call_copilot_gemini(copilot)
+            if res is not None:
+                return Response(res)
+        except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, ValueError, KeyError, json.JSONDecodeError) as exc:
+            logger.warning(f"Gemini copilot call failed, using fallback engine: {exc}")
+        return Response(_fallback_copilot_reply(copilot))
+
+    if not message and not image_payload:
+        return Response({'message': 'Message or image is required'}, status=status.HTTP_400_BAD_REQUEST)
+
+    effective_message = message or 'Analyze this civic issue photo and draft a complaint for me.'
     ctx = _get_user_context(request, client_context)
     ticket_id = _extract_ticket_id(effective_message)
     ticket_info = _lookup_ticket_summary(ticket_id) if ticket_id is not None else None

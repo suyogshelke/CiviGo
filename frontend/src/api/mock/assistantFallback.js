@@ -133,11 +133,69 @@ function buildDraft(message, context) {
   return { title, category, priority, description, ward, landmark, pincode };
 }
 
+function buildCopilotFallback(context) {
+  if (context.copilotTask === 'DRAFT_OFFICER_NOTE') {
+    const db = getDb();
+    const c = db.complaints.find((x) => x.id === Number(context.complaintId));
+    const cat = CATEGORIES[c?.category || context.category]?.label?.toLowerCase() || 'civic issue';
+    const ward = c?.wardName || context.ward || 'the reported ward';
+    const landmark = c?.landmark || context.landmark || '';
+    const loc = landmark ? `${ward} (${landmark})` : ward;
+    const dept = (c && db.departments.find((d) => d.id === c.departmentId)?.name) || context.departmentName || 'the municipal field team';
+    const target = context.targetStatus || c?.status;
+    const priority = c?.priority || context.priority || 'MEDIUM';
+
+    let note;
+    if (target === 'RESOLVED') {
+      note = `Field remediation for the ${cat} complaint at ${loc} has been completed and verified on site by ${dept}. Residents may review the outcome and submit feedback.`;
+    } else if (target === 'IN_PROGRESS') {
+      note = `On-site inspection completed at ${loc}. ${dept} crew has been deployed to resolve this ${cat} issue within the ${priority} SLA schedule.`;
+    } else {
+      note = `${dept} reviewed this ${cat} report at ${loc} and logged an update in the remediation pipeline.`;
+    }
+    return { reply: note, mode: 'fallback', action: { type: 'INSERT_NOTE', payload: { note } } };
+  }
+
+  if (context.copilotTask === 'ADMIN_EXECUTIVE_SUMMARY') {
+    const ov = context.overview || {};
+    const t = ov.totals || { total: 0, pending: 0, resolved: 0, resolutionRate: 0, avgResolutionDays: '0.0', critical: 0 };
+    const byWard = ov.byWard || {};
+    const byDept = ov.byDepartment || {};
+    const wardsSorted = Object.entries(byWard).sort((a, b) => b[1] - a[1]);
+    const topWard = wardsSorted[0];
+    const deptRates = Object.entries(byDept)
+      .filter(([, d]) => d.total > 0)
+      .map(([name, d]) => ({ name, rate: Math.round((d.resolved / d.total) * 100), total: d.total, resolved: d.resolved }))
+      .sort((a, b) => a.rate - b.rate);
+
+    const lines = [
+      `• Citywide Load: ${t.total} total complaints (${t.pending} open, ${t.resolved} resolved — ${t.resolutionRate}% resolution rate, avg ${t.avgResolutionDays} days).`,
+      `• Ward Hotspot: ${topWard ? `${topWard[0]} (${topWard[1]} tickets)` : 'N/A'}; ${t.critical} critical open ticket(s) require priority SLA focus.`,
+    ];
+    if (deptRates.length > 0) {
+      const low = deptRates[0];
+      lines.push(`• Department Bottleneck: ${low.name} has the lowest clearance at ${low.rate}% (${low.resolved}/${low.total} resolved).`);
+    }
+    if (deptRates.length > 1) {
+      const high = deptRates[deptRates.length - 1];
+      lines.push(`• Top Performer: ${high.name} leads clearance at ${high.rate}% (${high.resolved}/${high.total} resolved).`);
+    }
+    const summary = lines.join('\n');
+    return { reply: summary, mode: 'fallback', action: { type: 'EXECUTIVE_SUMMARY', payload: { summary, totals: t } } };
+  }
+  return null;
+}
+
 /**
  * Deterministic keyword-based assistant used in offline mock mode or when
  * the live API / LLM key is unavailable.
  */
 export function runAssistantFallback(message, context = {}, { lookupMockDb = false, imageName = '' } = {}) {
+  if (context.copilotTask) {
+    const copilotRes = buildCopilotFallback(context);
+    if (copilotRes) return copilotRes;
+  }
+
   const clean = String(message || '').trim();
   const lower = clean.toLowerCase();
   const role = context.role || 'PUBLIC';
