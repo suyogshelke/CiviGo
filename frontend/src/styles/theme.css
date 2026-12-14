@@ -1471,3 +1471,98 @@ body.theme-light {
   background: #f1f5f9;
 }
 
+/* ==========================================================================
+   Leaflet Interactive City Map & Geo-Pin Picker
+   ========================================================================== */
+
+.cp-map-card {
+  border: 1px solid var(--cp-border);
+  background: var(--cp-card);
+}
+
+.cp-map-wrap {
+  z-index: 1;
+  background: #0b1120;
+}
+
+[data-theme="dark"] .cp-map-wrap .leaflet-tile-pane {
+  filter: brightness(0.84) invert(1) contrast(1.06) hue-rotate(195deg) saturate(0.6);
+}
+
+[data-theme="light"] .cp-map-wrap {
+  background: #f1f5f9;
+}
+
+.cp-map-pin-wrap,
+.cp-issue-marker-wrap,
+.cp-issue-cluster-wrap {
+  background: transparent;
+  border: 0;
+}
+
+.cp-map-pin-core {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #0284C7, var(--cp-cyan));
+  color: #070B14;
+  font-size: 1rem;
+  box-shadow: 0 0 18px rgba(0, 242, 254, 0.7);
+  border: 2px solid #FFFFFF;
+}
+
+.cp-map-pin-pulse {
+  position: absolute;
+  inset: -4px;
+  border-radius: 50%;
+  border: 2px solid var(--cp-cyan);
+  animation: pulse-dot 1.8s infinite ease-in-out;
+}
+
+.cp-issue-marker {
+  display: block;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--pin-color, #38bdf8);
+  border: 2.5px solid #FFFFFF;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.5), 0 0 12px var(--pin-color, #38bdf8);
+  transition: transform 0.15s ease;
+}
+
+.cp-issue-marker:hover {
+  transform: scale(1.2);
+}
+
+.cp-issue-marker.critical {
+  animation: pulse-dot 1.4s infinite ease-in-out;
+}
+
+.cp-issue-cluster {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  background: rgba(11, 17, 32, 0.9);
+  color: #FFFFFF;
+  font-family: 'Space Grotesk', sans-serif;
+  font-weight: 800;
+  font-size: 0.85rem;
+  border: 3px solid var(--pin-color, #38bdf8);
+  box-shadow: 0 0 18px var(--pin-color, #38bdf8), 0 4px 12px rgba(0, 0, 0, 0.55);
+}
+
+.cp-map-wrap .leaflet-popup-content-wrapper {
+  border-radius: 14px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+}
+
+.cp-map-popup {
+  min-width: 210px;
+  color: #0f172a;
+}
+

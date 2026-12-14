@@ -5,6 +5,7 @@ import { BrowserRouter } from 'react-router-dom';
 // Bootstrap first, then our theme layer so our overrides win the cascade.
 import 'bootstrap/dist/css/bootstrap.min.css';
 import 'bootstrap-icons/font/bootstrap-icons.css';
+import 'leaflet/dist/leaflet.css';
 import './styles/theme.css';
 
 import App from './App';

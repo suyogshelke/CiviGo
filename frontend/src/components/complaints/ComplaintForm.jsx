@@ -3,6 +3,7 @@ import { CATEGORIES, CATEGORY_KEYS, PRIORITY, PRIORITY_META, WARDS } from '../..
 import { validateComplaint, hasErrors } from '../../utils/validators';
 import ImageUploader from './ImageUploader';
 import NearbyDuplicatesPanel from './NearbyDuplicatesPanel';
+import GeoPinPicker from '../maps/GeoPinPicker';
 
 const EMPTY = {
   title: '', category: '', description: '', ward: '', landmark: '',
@@ -129,7 +130,7 @@ export default function ComplaintForm({ onSubmit, submitting, initialValues = nu
         </div>
 
         <div className="col-12">
-          <div className="d-flex align-items-center gap-2 flex-wrap">
+          <div className="d-flex align-items-center gap-2 flex-wrap mb-2">
             <button
               type="button"
               className="btn btn-sm btn-outline-light d-inline-flex align-items-center gap-1.5"
@@ -139,13 +140,20 @@ export default function ComplaintForm({ onSubmit, submitting, initialValues = nu
               {locating ? <span className="spinner-border spinner-border-sm me-1" /> : <i className="bi bi-geo-alt text-cyan" />}
               <span>Acquire Current Geo-Coordinates</span>
             </button>
-            {form.latitude && (
+            {form.latitude != null && form.longitude != null && (
               <span className="badge badge-glow d-inline-flex align-items-center gap-1">
                 <i className="bi bi-pin-map text-cyan" />
-                <span>{form.latitude.toFixed(4)}, {form.longitude.toFixed(4)}</span>
+                <span>{Number(form.latitude).toFixed(4)}, {Number(form.longitude).toFixed(4)}</span>
               </span>
             )}
           </div>
+          <GeoPinPicker
+            latitude={form.latitude}
+            longitude={form.longitude}
+            ward={form.ward}
+            onChange={({ latitude, longitude }) => set({ latitude, longitude })}
+            onClear={() => set({ latitude: null, longitude: null })}
+          />
         </div>
 
         <div className="col-12">

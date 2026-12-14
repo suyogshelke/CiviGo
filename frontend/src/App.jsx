@@ -36,6 +36,7 @@ import AdminOfficers from './pages/admin/Officers';
 import AdminCitizens from './pages/admin/Citizens';
 import AdminSettings from './pages/admin/Settings';
 import AdminProfile from './pages/admin/Profile';
+import CityMapPage from './pages/shared/CityMapPage';
 
 export default function App() {
   return (
@@ -65,6 +66,7 @@ export default function App() {
         <Route element={<AppLayout />}>
           <Route path="/officer/dashboard" element={<OfficerDashboard />} />
           <Route path="/officer/complaints" element={<OfficerComplaints />} />
+          <Route path="/officer/map" element={<CityMapPage />} />
           <Route path="/officer/complaints/:id" element={<OfficerComplaintDetail />} />
           <Route path="/officer/profile" element={<OfficerProfile />} />
         </Route>
@@ -76,6 +78,7 @@ export default function App() {
           <Route path="/admin/dashboard" element={<AdminDashboard />} />
           <Route path="/admin/analytics" element={<AdminAnalytics />} />
           <Route path="/admin/complaints" element={<AdminComplaints />} />
+          <Route path="/admin/map" element={<CityMapPage />} />
           <Route path="/admin/complaints/:id" element={<AdminComplaintDetail />} />
           <Route path="/admin/reports" element={<AdminReports />} />
           <Route path="/admin/departments" element={<AdminDepartments />} />

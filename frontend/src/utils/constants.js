@@ -149,6 +149,18 @@ export const WARDS = [
 export const CITY = 'Pune';
 export const STATE = 'Maharashtra';
 
+export const DEFAULT_CITY_CENTER = [18.515, 73.845];
+export const WARD_COORDS = {
+  'Ward 1 — Kothrud': [18.5074, 73.8077],
+  'Ward 2 — Karve Nagar': [18.4967, 73.8169],
+  'Ward 3 — Warje': [18.4865, 73.7966],
+  'Ward 4 — Erandwane': [18.5112, 73.8318],
+  'Ward 5 — Shivajinagar': [18.5308, 73.8475],
+  'Ward 6 — Kondhwa': [18.4694, 73.8891],
+  'Ward 7 — Hadapsar': [18.5089, 73.926],
+  'Ward 8 — Aundh': [18.558, 73.8075],
+};
+
 /* ------------------------------------------------------------------- misc */
 
 export const PAGE_SIZES = [10, 25, 50, 100];
