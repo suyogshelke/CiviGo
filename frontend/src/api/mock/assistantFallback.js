@@ -76,12 +76,14 @@ const NAV_BY_ROLE = {
     complaints: '/citizen/complaints',
     profile: '/citizen/profile',
     track: '/track',
+    transparency: '/transparency',
   },
   [ROLES.OFFICER]: {
     dashboard: '/officer/dashboard',
     complaints: '/officer/complaints',
     profile: '/officer/profile',
     track: '/track',
+    transparency: '/transparency',
   },
   [ROLES.ADMIN]: {
     dashboard: '/admin/dashboard',
@@ -94,12 +96,14 @@ const NAV_BY_ROLE = {
     settings: '/admin/settings',
     profile: '/admin/profile',
     track: '/track',
+    transparency: '/transparency',
   },
   PUBLIC: {
     home: '/',
     login: '/login',
     register: '/register',
     track: '/track',
+    transparency: '/transparency',
   },
 };
 
@@ -318,6 +322,7 @@ export function runAssistantFallback(message, context = {}, { lookupMockDb = fal
   const navHints = [
     [['my complaint', 'complaints list', 'all complaint', 'assigned complaint'], routes.complaints, 'your complaints list'],
     [['submit', 'new complaint', 'report page'], routes.submit, 'the complaint submission page'],
+    [['transparency', 'scorecard', 'public dashboard', 'ward ranking'], routes.transparency, 'the Public Civic Transparency Portal'],
     [['track', 'status page'], routes.track, 'the public ticket tracker'],
     [['dashboard', 'home'], routes.dashboard || routes.home, 'your dashboard'],
     [['analytics', 'charts', 'stats'], routes.analytics, 'analytics'],

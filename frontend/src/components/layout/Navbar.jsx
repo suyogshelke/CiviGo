@@ -129,6 +129,10 @@ export default function Navbar({ onToggleSidebar, showToggle }) {
             </div>
           ) : (
             <div className="d-flex align-items-center gap-2">
+              <Link to="/transparency" className="btn btn-outline-light btn-sm d-none d-md-inline-flex">
+                <i className="bi bi-bar-chart-line text-cyan" />
+                Transparency
+              </Link>
               <Link to="/track" className="btn btn-outline-light btn-sm d-none d-sm-inline-flex">
                 <i className="bi bi-crosshair text-cyan" />
                 Track Issue

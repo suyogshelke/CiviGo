@@ -10,6 +10,7 @@ import Landing from './pages/public/Landing';
 import Login from './pages/public/Login';
 import Register from './pages/public/Register';
 import TrackComplaint from './pages/public/TrackComplaint';
+import TransparencyPortal from './pages/public/TransparencyPortal';
 import NotFound from './pages/public/NotFound';
 
 // Citizen pages
@@ -48,6 +49,7 @@ export default function App() {
         <Route path="/login" element={<Login />} />
         <Route path="/register" element={<Register />} />
         <Route path="/track" element={<TrackComplaint />} />
+        <Route path="/transparency" element={<TransparencyPortal />} />
       </Route>
 
       {/* Citizen portal */}

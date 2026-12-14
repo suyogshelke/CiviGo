@@ -17,3 +17,8 @@ export async function citizen() {
   if (USE_MOCK) return mockService.citizenStats(getCurrentUser()?.id);
   return client.get('/analytics/citizen');
 }
+
+export async function transparency() {
+  if (USE_MOCK) return mockService.transparencyStats();
+  return client.get('/analytics/transparency');
+}

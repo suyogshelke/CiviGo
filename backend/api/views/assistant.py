@@ -113,12 +113,14 @@ NAV_ROUTES_BY_ROLE = {
         'complaints': '/citizen/complaints',
         'profile': '/citizen/profile',
         'track': '/track',
+        'transparency': '/transparency',
     },
     'OFFICER': {
         'dashboard': '/officer/dashboard',
         'complaints': '/officer/complaints',
         'profile': '/officer/profile',
         'track': '/track',
+        'transparency': '/transparency',
     },
     'ADMIN': {
         'dashboard': '/admin/dashboard',
@@ -131,12 +133,14 @@ NAV_ROUTES_BY_ROLE = {
         'settings': '/admin/settings',
         'profile': '/admin/profile',
         'track': '/track',
+        'transparency': '/transparency',
     },
     'PUBLIC': {
         'home': '/',
         'login': '/login',
         'register': '/register',
         'track': '/track',
+        'transparency': '/transparency',
     },
 }
 
@@ -530,6 +534,7 @@ def _fallback_assistant_reply(message, ctx, ticket_info, image_name=''):
     nav_hints = [
         (['my complaint', 'complaints list', 'all complaint', 'assigned complaint'], routes.get('complaints'), 'your complaints list'),
         (['submit', 'new complaint', 'report page'], routes.get('submit'), 'the complaint submission page'),
+        (['transparency', 'scorecard', 'public dashboard', 'ward ranking'], routes.get('transparency'), 'the Public Civic Transparency Portal'),
         (['track', 'status page'], routes.get('track'), 'the public ticket tracker'),
         (['dashboard', 'home'], routes.get('dashboard') or routes.get('home'), 'your dashboard'),
         (['analytics', 'charts', 'stats'], routes.get('analytics'), 'analytics'),

@@ -8,6 +8,7 @@ export const NAV = {
     { section: 'Complaints' },
     { to: '/citizen/submit', label: 'Report an Issue', icon: 'bi-plus-circle' },
     { to: '/citizen/complaints', label: 'My Complaints', icon: 'bi-card-list' },
+    { to: '/transparency', label: 'City Transparency', icon: 'bi-bar-chart-line' },
     { section: 'Account' },
     { to: '/citizen/profile', label: 'My Profile', icon: 'bi-person' },
   ],

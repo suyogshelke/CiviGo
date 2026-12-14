@@ -81,6 +81,10 @@ export default function Landing() {
                   <i className="bi bi-search text-cyan" />
                   <span>Track Complaint</span>
                 </Link>
+                <Link to="/transparency" className="btn btn-outline-primary btn-lg px-4 py-3 d-inline-flex align-items-center gap-2">
+                  <i className="bi bi-bar-chart-line" />
+                  <span>Public Scorecard</span>
+                </Link>
               </div>
 
               {/* Live Metric Counters */}

@@ -911,3 +911,99 @@ class AutoDispatchAndBulkActionTests(TestCase):
         counts = {o['id']: o['openComplaintCount'] for o in officers_res.json()}
         self.assertEqual(counts[self.off_busy.id], 2)
         self.assertEqual(counts[self.off_light.id], 2)
+
+
+class PublicTransparencyPortalTests(TestCase):
+    def setUp(self):
+        from datetime import timedelta
+        from rest_framework.test import APIClient
+        from django.utils import timezone
+        from .models import Department, User, Complaint, Attachment, ComplaintUpdate, ComplaintUpvote, Feedback
+
+        self.client = APIClient()
+        self.pwd = Department.objects.create(name='Public Works', code='PWD')
+        self.san = Department.objects.create(name='Sanitation', code='SAN')
+        self.citizen = User.objects.create_user(
+            email='secret_citizen@example.com', password='pw', full_name='Private Citizen Name', role='CITIZEN'
+        )
+        self.supporter = User.objects.create_user(
+            email='supporter@example.com', password='pw', full_name='Voter Citizen', role='CITIZEN'
+        )
+        now = timezone.now()
+
+        # On-time HIGH resolution (SLA 5d, fixed in 2d) with before/after proof + feedback + upvote
+        self.fast_res = Complaint.objects.create(
+            title='Patched sinkhole', description='Sinkhole fixed', category='POTHOLE',
+            status='RESOLVED', priority='HIGH', ward='Ward 1 — Kothrud',
+            citizen=self.citizen, department=self.pwd, resolved_at=now,
+        )
+        Complaint.objects.filter(pk=self.fast_res.id).update(created_at=now - timedelta(days=2))
+        Attachment.objects.create(
+            complaint=self.fast_res, file_name='before.jpg', content_type='image/jpeg',
+            size=1024, url='/api/files/before.jpg', resolution=None,
+        )
+        Attachment.objects.create(
+            complaint=self.fast_res, file_name='after.jpg', content_type='image/jpeg',
+            size=1024, url='/api/files/after.jpg', resolution='RESOLUTION',
+        )
+        ComplaintUpdate.objects.create(
+            complaint=self.fast_res, from_status='IN_PROGRESS', to_status='RESOLVED',
+            remark='Asphalt laid and compacted.', by_name='Officer PWD', by_role='OFFICER',
+        )
+        Feedback.objects.create(
+            complaint=self.fast_res, citizen=self.citizen, citizen_name='Private Citizen Name',
+            rating=5, comment='Quick fix!',
+        )
+        ComplaintUpvote.objects.create(complaint=self.fast_res, user=self.supporter)
+
+        # Overdue CRITICAL resolution (SLA 2d, resolved in 5d) in Sanitation
+        self.slow_res = Complaint.objects.create(
+            title='Cleared dump', description='Garbage removed', category='GARBAGE',
+            status='CLOSED', priority='CRITICAL', ward='Ward 7 — Hadapsar',
+            citizen=self.citizen, department=self.san, resolved_at=now,
+        )
+        Complaint.objects.filter(pk=self.slow_res.id).update(created_at=now - timedelta(days=5))
+
+        # Open complaint in Ward 7 (gives Ward 7 two tickets vs Ward 1's one)
+        self.open_ward7 = Complaint.objects.create(
+            title='Overflowing bin', description='Still waiting', category='GARBAGE',
+            status='SUBMITTED', priority='CRITICAL', ward='Ward 7 — Hadapsar',
+            citizen=self.citizen, department=self.san,
+        )
+
+    def test_public_transparency_endpoint_is_accessible_without_login_and_hides_pii(self):
+        # Intentionally unauthenticated request
+        res = self.client.get('/api/analytics/transparency')
+        self.assertEqual(res.status_code, 200)
+        body = res.json()
+
+        # Verify no citizen PII appears anywhere in payload
+        raw_text = str(body)
+        self.assertNotIn('secret_citizen@example.com', raw_text)
+        self.assertNotIn('Private Citizen Name', raw_text)
+
+        # Totals check: 2 resolved out of 3 (67%), 1 of 2 met SLA (50%), 1 total upvote
+        self.assertEqual(body['totals']['total'], 3)
+        self.assertEqual(body['totals']['resolved'], 2)
+        self.assertEqual(body['totals']['slaComplianceRate'], 50)
+        self.assertEqual(body['totals']['totalUpvotes'], 1)
+
+        # Department scorecards: PWD should have 100% SLA met, SAN 0%
+        depts = {d['code']: d for d in body['departmentScorecard']}
+        self.assertEqual(depts['PWD']['slaComplianceRate'], 100)
+        self.assertEqual(depts['PWD']['avgRating'], '5.0')
+        self.assertEqual(depts['SAN']['slaComplianceRate'], 0)
+        self.assertEqual(depts['SAN']['open'], 1)
+
+        # Ward heat rankings: Ward 7 leads (1 open, 2 total) over Ward 1 (0 open, 1 total)
+        wards = body['wardRankings']
+        self.assertEqual(wards[0]['ward'], 'Ward 7 — Hadapsar')
+        self.assertEqual(wards[0]['open'], 1)
+        self.assertEqual(wards[0]['critical'], 1)
+
+        # Before/After showcase puts fast_res with photos & resolution note
+        fast_card = next(r for r in body['recentResolutions'] if r['id'] == self.fast_res.id)
+        self.assertEqual(len(fast_card['beforePhotos']), 1)
+        self.assertEqual(len(fast_card['afterPhotos']), 1)
+        self.assertEqual(fast_card['resolutionNote'], 'Asphalt laid and compacted.')
+        self.assertEqual(fast_card['rating'], 5)

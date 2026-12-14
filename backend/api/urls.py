@@ -29,6 +29,7 @@ urlpatterns = [
     path('complaints/<int:pk>/comment', views.add_complaint_comment),
     path('complaints/<int:pk>/reopen', views.reopen_complaint),
     
+    path('analytics/transparency', views.analytics_transparency),
     path('analytics/overview', views.analytics_overview),
     path('analytics/officer', views.analytics_officer),
     path('analytics/citizen', views.analytics_citizen),

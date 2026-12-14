@@ -776,6 +776,133 @@ async function analytics() {
   };
 }
 
+async function transparencyStats() {
+  const base = await analytics();
+  const db = getDb();
+  const all = db.complaints;
+  const resolvedAll = all.filter((c) => [STATUS.RESOLVED, STATUS.CLOSED].includes(c.status));
+  const isSlaMet = (c) => {
+    if (!c.resolvedAt || !c.createdAt) return false;
+    const slaDays = PRIORITY_META[c.priority]?.slaDays || 10;
+    return daysBetween(c.createdAt, c.resolvedAt) <= slaDays;
+  };
+  const slaMeasurable = resolvedAll.filter((c) => c.resolvedAt);
+  const slaMetTotal = slaMeasurable.filter(isSlaMet).length;
+  const slaComplianceRate = slaMeasurable.length
+    ? Math.round((slaMetTotal / slaMeasurable.length) * 100)
+    : (resolvedAll.length ? 0 : 100);
+  const totalUpvotes = (db.upvotes || []).length;
+
+  const departmentScorecard = db.departments
+    .filter((d) => d.active !== false)
+    .map((dept) => {
+      const items = all.filter((c) => c.departmentId === dept.id);
+      const resItems = items.filter((c) => [STATUS.RESOLVED, STATUS.CLOSED].includes(c.status));
+      const openItems = items.filter((c) => isOpenStatus(c.status));
+      const slaItems = resItems.filter((c) => c.resolvedAt);
+      const slaMet = slaItems.filter(isSlaMet).length;
+      const dDays = slaItems.map((c) => daysBetween(c.createdAt, c.resolvedAt));
+      const ratings = items
+        .map((c) => db.feedback.find((f) => f.complaintId === c.id)?.rating)
+        .filter((r) => r != null);
+      return {
+        id: dept.id,
+        name: dept.name,
+        code: dept.code,
+        total: items.length,
+        open: openItems.length,
+        resolved: resItems.length,
+        resolutionRate: items.length ? Math.round((resItems.length / items.length) * 100) : 0,
+        slaMetCount: slaMet,
+        slaComplianceRate: slaItems.length ? Math.round((slaMet / slaItems.length) * 100) : (resItems.length ? 0 : 100),
+        avgResolutionDays: dDays.length ? (dDays.reduce((a, b) => a + b, 0) / dDays.length).toFixed(1) : '0.0',
+        avgRating: ratings.length ? (ratings.reduce((a, b) => a + b, 0) / ratings.length).toFixed(1) : null,
+      };
+    })
+    .sort((a, b) => (b.slaComplianceRate - a.slaComplianceRate) || (b.resolutionRate - a.resolutionRate) || a.name.localeCompare(b.name));
+
+  const wardBuckets = {};
+  all.forEach((c) => {
+    const w = (c.wardName || '').trim();
+    if (!w) return;
+    if (!wardBuckets[w]) {
+      wardBuckets[w] = { ward: w, total: 0, open: 0, resolved: 0, critical: 0, upvotes: 0, days: [] };
+    }
+    const b = wardBuckets[w];
+    b.total += 1;
+    b.upvotes += (db.upvotes || []).filter((u) => u.complaintId === c.id).length;
+    if (isOpenStatus(c.status)) {
+      b.open += 1;
+      if (c.priority === PRIORITY.CRITICAL) b.critical += 1;
+    }
+    if ([STATUS.RESOLVED, STATUS.CLOSED].includes(c.status)) {
+      b.resolved += 1;
+      if (c.resolvedAt) b.days.push(daysBetween(c.createdAt, c.resolvedAt));
+    }
+  });
+  const maxWardTotal = Math.max(1, ...Object.values(wardBuckets).map((b) => b.total));
+  const wardRankings = Object.values(wardBuckets)
+    .map((b) => ({
+      ward: b.ward,
+      total: b.total,
+      open: b.open,
+      resolved: b.resolved,
+      critical: b.critical,
+      upvotes: b.upvotes,
+      resolutionRate: b.total ? Math.round((b.resolved / b.total) * 100) : 0,
+      avgResolutionDays: b.days.length ? (b.days.reduce((a, x) => a + x, 0) / b.days.length).toFixed(1) : '0.0',
+      heatScore: Math.round((b.total / maxWardTotal) * 100),
+    }))
+    .sort((a, b) => (b.open - a.open) || (b.total - a.total) || (b.upvotes - a.upvotes));
+
+  const recentResolutions = [...resolvedAll]
+    .sort((a, b) => {
+      const ha = (a.attachments?.length ? 1 : 0);
+      const hb = (b.attachments?.length ? 1 : 0);
+      if (ha !== hb) return hb - ha;
+      return new Date(b.resolvedAt || b.updatedAt) - new Date(a.resolvedAt || a.updatedAt);
+    })
+    .slice(0, 6)
+    .map((c) => {
+      const dept = db.departments.find((d) => d.id === c.departmentId);
+      const atts = c.attachments || [];
+      const resUpdates = db.complaintUpdates.filter((u) => u.complaintId === c.id && u.toStatus === STATUS.RESOLVED);
+      const latestNote = resUpdates.length ? resUpdates[resUpdates.length - 1].remark : '';
+      const fb = db.feedback.find((f) => f.complaintId === c.id);
+      return {
+        id: c.id,
+        title: c.title,
+        category: c.category,
+        categoryLabel: CATEGORIES[c.category]?.label || c.category,
+        priority: c.priority,
+        ward: c.wardName || '',
+        departmentName: dept ? dept.name : 'Municipal Operations',
+        upvoteCount: (db.upvotes || []).filter((u) => u.complaintId === c.id).length,
+        createdAt: c.createdAt,
+        resolvedAt: c.resolvedAt,
+        turnaroundDays: c.resolvedAt ? Number(daysBetween(c.createdAt, c.resolvedAt).toFixed(1)) : null,
+        resolutionNote: latestNote,
+        rating: fb?.rating ?? null,
+        beforePhotos: atts.filter((a) => !a.resolution),
+        afterPhotos: atts.filter((a) => Boolean(a.resolution)),
+      };
+    });
+
+  return {
+    totals: {
+      ...base.totals,
+      slaComplianceRate,
+      totalUpvotes,
+    },
+    departmentScorecard,
+    wardRankings,
+    recentResolutions,
+    trend: base.trend,
+    byStatus: base.byStatus,
+    priorityMeta: PRIORITY_META,
+  };
+}
+
 async function officerStats(officerId) {
   await delay(150);
   const db = getDb();
@@ -1054,7 +1181,7 @@ export const mockService = {
   submitFeedback,
   listDepartments, saveDepartment,
   listUsers, saveOfficer, toggleUserActive,
-  analytics, officerStats, citizenStats,
+  analytics, officerStats, citizenStats, transparencyStats,
   assistantChat,
   listNotifications, markNotificationsRead,
   resetDb,
